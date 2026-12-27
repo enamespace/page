@@ -1,0 +1,729 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TP · Attention 的张量并行</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/site.css">
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #163732;
+    --muted: #4f6a66;
+    --accent: #117665;
+    --line: #d3e3df;
+    --wire: #578a81;
+    --first: #137568;
+    --second: #365f9a;
+    --wash: #f5f9f8;
+    --cell: clamp(18px, 1.55vw, 24px);
+    --unit: clamp(11.5px, 1vw, 14px);
+    --formula: clamp(13px, 1.12vw, 16px);
+    --detail: clamp(12px, .95vw, 14px);
+    --number-width: clamp(33px, 3.48vw, 60px);
+  }
+  * { box-sizing: border-box }
+  body {
+    margin: 0;
+    color: var(--ink);
+    background: var(--wash);
+    font: 500 13px/1.35 "Source Code Pro", "PingFang SC", "Microsoft YaHei", monospace;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { width: 100%; min-width: 920px; margin: auto; padding: 18px clamp(16px, 2vw, 40px) 14px }
+  h1, h2, h3, p, figure { margin: 0 }
+  sub, sup { font-size: .73em; line-height: 0 }
+  header, .meta, .section-title, h3, .mask-note {
+    display: flex;
+    align-items: center;
+  }
+  header { justify-content: space-between; margin-bottom: 8px }
+  h1 { display: flex; align-items: center; gap: 12px; font-size: clamp(21px, 1.8vw, 26px); letter-spacing: -.04em }
+  h1 em { color: var(--accent); font-size: .83em; font-style: normal; letter-spacing: .02em }
+  .meta { color: var(--muted); font-size: var(--detail) }
+  .meta span { line-height: 1.1 }
+  .meta span + span { border-left: 1px solid #b9cec7; margin-left: 10px; padding-left: 10px }
+  .section-title { flex: 1; gap: 10px; font-size: clamp(15px, 1.3vw, 18px); font-weight: 700 }
+  .section-title::after { content: ""; flex: 1; height: 1px; background: var(--line) }
+  .section-title span { font-size: .92em; color: var(--accent) }
+
+  /* One equation per figure. Head and token labels indicate the axis being partitioned. */
+  figure {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-self: center;
+    width: max-content;
+  }
+  figcaption {
+    display: block;
+    line-height: 1.35;
+    margin-bottom: 5px;
+    font-size: var(--formula);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  table {
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: var(--unit);
+    line-height: 1;
+    font-weight: 500;
+    color: #102e29;
+    border: 1px solid var(--edge);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+  td {
+    height: var(--cell);
+    min-width: var(--cw, calc(var(--cell) + 2px));
+    padding: 0;
+    background: var(--fill);
+    border: 0 solid var(--grid);
+    text-align: center;
+  }
+  td + td { border-left-width: 1px }
+  tr + tr td { border-top-width: 1px }
+  .Q { --edge: #6cb386; --grid: #84c198; --tone: #207549 }
+  .K { --edge: #ca7d9a; --grid: #db9db4; --tone: #a83664 }
+  .V { --edge: #d18b4d; --grid: #dfa268; --tone: #a24f17 }
+  .W { --edge: #c6a140; --grid: #d7b85e; --tone: #8d6303 }
+  .S { --edge: #bb9670; --grid: #c9ae92 }
+  .S, .A, .H, .O, .Y { --cw: var(--number-width) }
+  .A, .H, .O, .Y { --edge: #56a399; --grid: #80bcb3; --tone: #126f63 }
+  .H table[data-head="2"] { --edge: #779ec8; --grid: #96b8dc }
+  .O .second, .H .second { --grid: #96b8dc }
+  .projection .O td:nth-child(3) { border-left: 2px solid #658eae }
+  .projection .O table { border-right-color: #779ec8 }
+  .first { color: var(--first) }
+  .second { color: var(--second) }
+  .O td.second, .H td.second { color: #102e42 }
+  .X { --edge: #8ca6a0; --grid: #b2c7c1 }
+  .masked {
+    color: #455c57;
+    background: repeating-linear-gradient(135deg, #e0eae7 0 3px, #cfddd9 3px 4px);
+  }
+  .lhs, .projection .W figcaption { color: var(--tone, var(--ink)) }
+
+  /* A single scalable stroke forms both the radical and its overbar. */
+  .root {
+    display: inline-block;
+    position: relative;
+    line-height: 1;
+    padding: 0 .09em 0 .87em;
+    vertical-align: baseline;
+  }
+  .root svg {
+    position: absolute;
+    inset: -.1em 0 auto;
+    width: 100%;
+    height: 1.22em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.35;
+    stroke-linejoin: miter;
+  }
+  .root-sign { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+
+  .overview { font-size: clamp(13px, 1.07vw, 16px); color: #375b54; line-height: 1.7 }
+  .heading { display: flex; align-items: center; gap: 12px; margin: 16px 0 9px }
+  .section-title small { color: var(--muted); font-size: var(--detail); font-weight: 500 }
+  button {
+    font: 600 var(--detail)/1.3 "Source Code Pro", "PingFang SC", "Microsoft YaHei", monospace;
+    color: #41655f;
+    background: transparent;
+    padding: 4px 10px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button:hover { background: #edf5f3 }
+  button:focus-visible { outline: 2px solid #2360a8; outline-offset: 2px }
+  .weights {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    padding: 12px 0;
+    background: white;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  /* Bracket notation for block rows and block columns. */
+  .block {
+    display: inline-flex;
+    position: relative;
+    align-items: stretch;
+    vertical-align: middle;
+    margin: 0 .08em;
+    padding: .05em .23em;
+    font-weight: 600;
+    line-height: 1.15;
+    color: var(--tone, var(--ink));
+  }
+  .block::before, .block::after {
+    position: absolute;
+    content: "";
+    top: 0;
+    bottom: 0;
+    width: .26em;
+    border: 1.3px solid currentColor;
+  }
+  .block::before { left: 0; border-right: 0 }
+  .block::after { right: 0; border-left: 0 }
+  .block > span { padding: .1em .43em .18em; text-align: center }
+  .horizontal > span + span { border-left: 1px solid currentColor }
+  .vertical { flex-direction: column }
+  .vertical > span + span { border-top: 1px solid currentColor }
+
+  .weight { display: grid; justify-items: center; align-items: start }
+  .weight + .weight { border-left: 1px solid var(--line) }
+  .weight figcaption {
+    display: flex;
+    height: 3.2em;
+    align-items: center;
+    gap: .35em;
+    margin-bottom: 8px;
+    color: var(--tone);
+  }
+  .weights { --cw: clamp(23px, 1.95vw, 30px) }
+  .weight .split { width: min-content }
+  .weight table { width: 100% }
+  .split { position: relative }
+  .by-col td:nth-child(3) { border-left: 1.5px dashed var(--tone) }
+  .by-row tr:nth-child(3) td { border-top: 1.5px dashed var(--tone) }
+  .head-labels {
+    display: flex;
+    gap: 4px;
+    font-size: clamp(11px, .9vw, 13px); font-weight: 600;
+    line-height: 1.1;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .head-labels span { position: relative; flex: 1; display: grid; place-items: center }
+  .head-labels span::before { position: absolute; content: ""; border: 1px solid currentColor; opacity: .65 }
+  .by-col .head-labels { margin-top: 4px }
+  .by-col .head-labels span { padding-top: 6px }
+  .by-col .head-labels span::before { inset: 0 0 auto; height: 3px; border-top: 0 }
+  .weight .by-row .split { margin-right: 27px }
+  .by-row .head-labels { position: absolute; flex-direction: column; inset: 0 auto 0 calc(100% + 4px) }
+  .by-row .head-labels span { padding-left: 7px }
+  .by-row .head-labels span::before { inset: 0 auto 0 0; width: 3px; border-left: 0 }
+
+  .flow { position: relative }
+  .lanes, .dispatch { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: clamp(14px, 1.5vw, 30px) }
+  .gpu {
+    background: white;
+    border: 1px solid #bfd8d1;
+    border-radius: 8px;
+    position: relative;
+    min-width: 0;
+  }
+  h3 {
+    justify-content: center;
+    gap: 10px;
+    padding: 8px 0;
+    background: #e6f2ee;
+    border-bottom: 1px solid #cde2dc;
+    color: #155d51;
+    font-size: clamp(15px, 1.22vw, 18px);
+    border-radius: 7px 7px 0 0;
+    font-weight: 700;
+  }
+  h3 span {
+    color: #38675f;
+    padding-left: 10px;
+    border-left: 1px solid #9dc4ba;
+    font-size: .9em;
+    line-height: 1.05;
+    font-weight: 500;
+  }
+  .triple, .projection { display: grid; align-items: start }
+  .triple { grid-template-columns: repeat(3,1fr); margin: 28px 0 0; column-gap: 2% }
+  .input { margin: 13px auto 0 }
+  /* The two head columns live inside one request and one model replica. */
+  .attention {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 34px;
+  }
+  .head {
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: 28px;
+    position: relative;
+  }
+  .head + .head::before {
+    content: "";
+    position: absolute;
+    inset: 5px auto 0 0;
+    width: 1px;
+    background: var(--line);
+  }
+  .head-name {
+    margin: 0 0 -14px;
+    font-size: var(--formula);
+    font-weight: 700;
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .8em;
+  }
+  .head-name::before, .head-name::after {
+    content: "";
+    width: clamp(32px, 4.2vw, 74px);
+    height: 1px;
+    background: currentColor;
+    opacity: .35;
+  }
+  .slices {
+    width: 94%;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .head .H .lhs { color: var(--first) }
+  .head[data-head="2"] .H .lhs { color: var(--second) }
+  .operator {
+    font-size: calc(var(--formula) * 1.5);
+    line-height: 1;
+    color: #416c64;
+    text-align: center;
+    margin-top: calc(var(--formula) * 1.35 + 5px);
+  }
+  .projection {
+    margin: 35px 0 0;
+    grid-template-columns: 50% 14% 22% 14%;
+    align-items: center;
+  }
+  /* Keep the left half of Concat directly under Head 1 and W_O under Head 2. */
+  .projection .O { transform: translateX(calc(var(--number-width) + .5px)) }
+  .projection .Y {
+    grid-column: 1 / -1;
+    margin-top: 35px;
+    --cw: calc(var(--number-width) + 3px);
+    --cell: clamp(21px, 1.8vw, 28px);
+    --unit: clamp(13px, 1.09vw, 16px);
+  }
+  .projection .Y figcaption { font-size: calc(1.1 * var(--formula)) }
+  .result { grid-column: 1 / -1; margin: 6px 0 16px; text-align: center; font-weight: 600; font-size: var(--detail); color: var(--accent) }
+  .result::before { content: "↓"; display: block; color: var(--wire); font-size: 16px; line-height: 1; margin-bottom: 3px }
+  .A td:not(.masked):hover, .S td:hover { box-shadow: inset 0 0 0 1.5px #115d50 }
+  /* Follow a head through its local Q/K/V columns and the concatenated output. */
+  .gpu:has(.head[data-head="1"] :is(figure:hover,.head-name:hover,.head-name:focus-visible), .projection .W tr:nth-child(-n+2):hover, :is(.triple,.projection .O) td:nth-child(-n+2):hover) {
+    --trace-ink-one: var(--first);
+  }
+  .gpu:has(.head[data-head="2"] :is(figure:hover,.head-name:hover,.head-name:focus-visible), .projection .W tr:nth-child(n+3):hover, :is(.triple,.projection .O) td:nth-child(n+3):hover) {
+    --trace-ink-two: var(--second);
+  }
+  .attention table[data-head="1"] { outline: 1.5px solid var(--trace-ink-one, transparent); outline-offset: 1px }
+  .attention table[data-head="2"] { outline: 1.5px solid var(--trace-ink-two, transparent); outline-offset: 1px }
+  :is(.triple,.projection .O) tr:last-child td:nth-child(-n+2) { box-shadow: inset 0 -3px var(--trace-ink-one, transparent) }
+  :is(.triple,.projection .O) tr:last-child td:nth-child(n+3) { box-shadow: inset 0 -3px var(--trace-ink-two, transparent) }
+  .projection .W tr:nth-child(-n+2) td:first-child { box-shadow: inset 3px 0 var(--trace-ink-one, transparent) }
+  .projection .W tr:nth-child(n+3) td:first-child { box-shadow: inset 3px 0 var(--trace-ink-two, transparent) }
+  .head-name:focus-visible { outline: 1px solid currentColor; outline-offset: 2px }
+  .wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+  .wires path { fill: none; stroke: var(--wire); stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round }
+  .wires polygon, .wires circle { fill: var(--wire) }
+  .wires .first { --wire: #288f80 }
+  .wires .second { --wire: #517eb7 }
+  .mask-note { gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: var(--detail) }
+  .mask-note .masked { width: 13px; height: 13px; border: 1px solid #80bcb3; border-radius: 2px }
+  .mask-note b { color: var(--ink) }
+  .mask-note .precision { margin-left: auto }
+  .token { display: inline-block; text-align: center; min-width: 2.4em; line-height: 1.8; background: #e2eeea; border-radius: 3px; font-size: var(--detail); color: #315f57 }
+  .dispatch .route { display: flex; flex-direction: column; align-items: center; gap: 5px }
+  .route::after { content: ""; width: 8px; height: 16px; background: var(--wire); clip-path: polygon(42% 0,58% 0,58% 62%,100% 62%,50% 100%,0 62%,42% 62%) }
+  .request { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--formula) }
+  .request b { margin-right: 6px; color: var(--ink); font-weight: 600 }
+  .dispatch { margin: 8px 0 4px }
+  @media print {
+    @page { size: A4 portrait; margin: 6mm }
+    body { print-color-adjust: exact; -webkit-print-color-adjust: exact }
+    main { zoom: .70 }
+    .switch { visibility: hidden }
+  }
+  .switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: 1px solid #b9d2cb;
+    background: white;
+    border-radius: 6px;
+    padding: 5px 10px;
+  }
+
+
+  .options { display:flex; gap:2px; border:1px solid #bdd5cf; border-radius:7px; background:#fff; padding:3px }
+  .options button { padding:5px 12px }
+  .options button[aria-pressed=true] { background: #177464; color:white }
+  .overview { text-wrap: pretty }
+  .small { font-size:var(--detail); color:var(--muted); font-weight:500 }
+  .indexed { position:relative; width: max-content }
+  .row-ids, .col-ids {
+    position:absolute; display:flex; align-items:stretch; justify-content:space-around;
+    font-size:clamp(10.5px,.85vw,13px); color:var(--muted); line-height:1.1; font-weight:600;
+  }
+  .row-ids { right:calc(100% + 5px); top:1px; bottom:1px; flex-direction:column; text-align:right }
+  .col-ids { bottom:calc(100% + 4px); left:1px; right:1px }
+  .col-ids > span { flex:1; text-align:center }
+  .row-ids > span { display:flex; align-items:center; justify-content:flex-end; white-space:nowrap }
+  .indexed:has(.col-ids) { margin-top:calc(var(--detail) + 6px) }
+  .center { margin: 0 auto }
+  .row { display:flex; justify-content:center; align-items:center; gap:clamp(13px,1.6vw,30px) }
+  .tint0 { color:var(--first) }
+  .tint1 { color:var(--second) }
+  .sequence { display:flex; justify-content:center; align-items:center; gap:8px; padding:7px 0 12px; font-size:var(--detail) }
+  .sequence b { margin-right:8px }
+  .position { display:flex; flex-direction:column; text-align:center; font-weight:600; gap:3px; white-space:nowrap }
+  .position > span { min-width:3.7em; padding:4px 8px; border-radius:4px; background:#ddefe9; font-size:var(--formula) }
+  .position.tint1 > span {background:#e2edfc}
+  .position small {font-size:.9em}
+  .exchange { margin: 0 auto; padding: 11px 0 12px; display:grid; grid-template-columns:1fr 1fr; align-items:center; gap:6px 0; font-size:var(--detail); position:relative }
+  .exchange strong { grid-column:1/-1; justify-self:center; font-size:var(--formula); padding:0 .7em; color:#105d52 }
+  .exchange .peer { justify-self:center; text-align:center; font-size:var(--formula); font-weight:600; padding-block: 4px }
+  .exchange .peer::before,.exchange .peer::after { content:""; display:block; margin:0 auto; width:8px;height:16px;background:var(--wire);clip-path:polygon(42% 0,58% 0,58% 62%,100% 62%,50% 100%,0 62%,42% 62%) }
+  .exchange .peer::before { margin-bottom:6px }
+  .exchange .peer::after { margin-top:6px }
+  .exchange .transfers { position:absolute; left:29%;right:29%; top:calc(50% + .9em); transform:translateY(-50%); display:grid; gap:7px; font-weight:600 }
+  .transfer {display:flex;align-items:center;gap:10px;white-space:nowrap}
+  .transfer i {height:1.4px; background:currentColor; flex:1; position:relative; opacity:.87}
+  .transfer .right::after,.transfer .left::before { position:absolute;top:50%;transform:translateY(-50%); content:"";border:4px solid transparent }
+  .transfer .right::after { right:-1px;border-right:0;border-left:7px solid currentColor }
+  .transfer .left::before { left:-1px;border-left:0;border-right:7px solid currentColor }
+  .down {display:block;margin:6px auto;width:8px;height:20px;background:var(--wire);clip-path:polygon(42% 0,58% 0,58% 68%,100% 68%,50% 100%,0 68%,42% 68%) }
+  .wide { --cw:var(--number-width) }
+  .plain { --cw:calc(var(--cell) + 2px) }
+  .inactive { background:#f3f7f6;color:#809792 }
+  .op { font-size: calc(var(--formula)*1.35); color:#46776e; margin-top:calc(var(--formula)*1.35 + 4px) }
+  .caption {font-size:var(--detail); color:var(--muted); text-align:center; padding:8px 0}
+  .gpu { min-width:0 }
+  .gpu-body { padding: 15px 0 }
+  .result-line { color:var(--accent); font-weight:600; font-size:var(--formula); text-align:center; margin-top:8px }
+  .ending { padding:12px 0 4px; text-align:center; font-size:var(--detail); color:var(--muted); border-top:1px solid var(--line);margin-top:16px }
+  .masked { color:#344e4a }
+  @media print {
+    @page {size:A3 portrait;margin:7mm}
+    main { zoom:.81; padding:10px 16px }
+    .options button[aria-pressed=false] {display:none}
+    .options {border:0; padding:0}
+    .gpu, .exchange { break-inside:avoid }
+  }
+
+
+  .share {position:relative; padding:6px 0 36px}
+  .share .X {margin:auto}
+  .shards, .local-proj { display:grid;grid-template-columns:repeat(3,1fr);margin:14px 0 0 }
+  .local-proj {margin-top:29px}
+  .shards figcaption {color:var(--tone)}
+  .shards figure, .local-proj figure {--cw:clamp(23px,2.1vw,35px)}
+  .tp .gpu > .S, .tp .gpu > .A {margin:30px auto 0;--cw:clamp(40px,3.6vw,62px)}
+  .tp .local-product { display:grid;grid-template-columns:40% 12% 40%; align-items:center; justify-content:center;margin-top:31px }
+  .tp .op {text-align:center}
+  .local-product .W figcaption {color:var(--tone)}
+  .local-product .H { --cw:clamp(34px,3.4vw,52px) }
+  .gpu:last-child .local-product .H .lhs {color:var(--second)}
+  .tp .partial {margin:32px auto 17px}
+  .tp .sum {background:white;border:1px solid var(--line);border-radius:8px; padding:14px 8px 12px;text-align:center}
+  .derivation {display:flex;gap:12px;align-items:center;justify-content:center;font-size:var(--formula);font-weight:600;margin-bottom:17px}
+  .numeric {display:flex;align-items:center;justify-content:center;gap:clamp(9px,1.18vw,23px); --number-width:clamp(33px,3.1vw,50px)}
+  .numeric .W figcaption {color:var(--tone)}
+  .numeric .Y:last-child figcaption {color:var(--accent)}
+  .numeric .Y:last-child table {outline:1px solid var(--first);outline-offset:2px}
+  .tp .result-line {margin-top:14px}
+  .tp .head-labels span {font-size:var(--detail)}
+  .tp .gpu:last-child h3 {background:#eaf1fd;color:#365f9a;border-color:#c7d9eb}
+  @media print {main {zoom:.76}}
+
+</style>
+</head>
+<body>
+<main class="tp">
+  <header>
+    <a class="site-index" href="../index.html" aria-label="返回图解目录">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
+        <path d="M1 1h6v6H1zM1 9h6v6H1zM9 9h6v6H9z"/><path d="M9 1h6v6H9z" opacity=".5"/>
+      </svg>图解目录
+    </a>
+    <h1>Attention 的张量并行<em>TP</em></h1>
+    <div class="meta"><span>Prefill</span><span>T = 3</span><span>d = 4</span><span>2 heads</span><span>d<sub>h</sub> = 2</span></div>
+  </header>
+  <p class="overview">TP（Tensor Parallelism）将同一层的权重和计算分到两张卡。两卡处理同一条请求，每卡计算一个头，先在本卡完成输出投影，再用 All-Reduce 求和。</p>
+  <section aria-labelledby="weight-title">
+    <div class="heading"><h2 class="section-title" id="weight-title"><span>01</span>权重矩阵<small>Q、K、V 投影按列切分，输出投影按行切分</small></h2></div>
+    <div class="weights"></div>
+  </section>
+  <section class="flow" aria-labelledby="flow-title">
+    <div class="heading">
+      <h2 class="section-title" id="flow-title"><span>02</span>双卡并行计算<small>两卡读取同一份 X</small></h2>
+      <div class="options" role="group" aria-label="双卡并行计算"><button type="button" data-mode="A">请求 A</button><button type="button" data-mode="B">请求 B</button></div>
+    </div>
+    <div class="share"></div><div class="lanes"></div>
+    <div class="transfer-zone"></div>
+    <div class="sum"></div>
+  </section>
+  <footer class="mask-note"><span class="masked" aria-hidden="true"></span><b>因果掩码</b><span>M<sub>jk</sub> = 0 (k ≤ j), −∞ (k &gt; j)</span><span class="precision">上标 (r) 为 GPU 编号 · 下标 1、2 为头编号 · 数值最多显示两位小数</span></footer>
+
+  <noscript>请启用 JavaScript 查看矩阵。</noscript>
+</main>
+<script>
+(function(){
+'use strict';
+const W = {
+  Q: [[0, 0, 1, 1], [1, 1, 0, 0], [2, 2, 3, 3], [0, 1, 1, 0]],
+  K: [[0, 2, 1, 2], [1, 1, 2, 1], [2, 0, 3, 0], [1, 0, 0, 1]],
+  V: [[0, 2, 0, 1], [2, 0, 2, 1], [4, 4, 1, 1], [1, 1, 0, 2]],
+  O: [[1, 0, 1, 0], [0, 1, 0, 1], [2, 1, 0, 0], [0, 1, 1, 1]]
+};
+const names = ['Q', 'K', 'V'];
+const dh = 2;
+const transpose = a => a[0].map((_, j) => a.map(row => row[j]));
+const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+function multiply(a, b) {
+  const cols = transpose(b);
+  return a.map(row => cols.map(col => dot(row, col)));
+}
+function causalSoftmax(row, j) {
+  const max = Math.max(...row.slice(0, j + 1));
+  const exp = row.map((s, k) => k <= j ? Math.exp(s - max) : 0);
+  const total = exp.reduce((a, b) => a + b);
+  return exp.map(x => x / total);
+}
+const palette = {
+  Q: ['#d0f0d6', '#bceac9', '#91dbac', '#65c88c'],
+  K: ['#f9dbe7', '#f6c9da', '#eea8c2', '#e789ae'],
+  V: ['#ffe3c6', '#ffdbb3', '#ffc185', '#f9ac68', '#f59c51'],
+  W: ['#fff0ac', '#ffe895', '#f9d560'],
+  X: ['#dce9e5', '#c4d9d4'],
+  S: ['#f5e7d6', '#f1dfc9', '#ebd0b1', '#e7c49e', '#deb38a', '#dcae7f', '#d9aa79'],
+  A: ['#cfefeb', '#c3e8e1', '#98dbcd', '#75cbbb'],
+  O: ['#cfefeb', '#b3e8de', '#86d6c9'],
+  O2: ['#e3efff', '#c5defb', '#a6caf4'],
+  Y: ['#cfefeb', '#b9eae2', '#96dfd3', '#77d3c5', '#5ec6b7']
+};
+const scale = `<span class="root"><span class="root-sign">√</span>d<sub>h</sub><svg
+    viewBox="0 0 26 17" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M.4 9.7 L3.6 8.1 L6.6 15.1 L10.2 1.1 H26"/>
+  </svg></span>`;
+
+function fmt(x,type) {
+  if (x > 0 && x < .005) return '&lt;.01';
+  if (type==='A' && x > .995 && x < 1) return '&gt;.99';
+  return String(+x.toFixed(2));
+}
+const $ = s => document.querySelector(s);
+const sym = (name,i) => `${name}<sub>${i}</sub>`;
+const weight = n => sym('W',n);
+const lhs = text => `<span class="lhs">${text}</span>`;
+const eq = (a,b) => `${lhs(a)} = ${b}`;
+const op = x => `<span class="operator" aria-hidden="true">${x}</span>`;
+function matrix(data, type, label, opt={}) {
+  const rows = data.map((row,r)=>'<tr>'+row.map((x,c)=>{
+    if (opt.causal && c+1>opt.causal[r])
+      return '<td class="masked" title="未来位置，权重为 0">0</td>';
+    if (x===null) return '<td class="inactive" title="未选中">·</td>';
+    const second = (type==='H' && opt.head===2) || (type==='O' && c>=dh);
+    const colors = second ? palette.O2 : type==='H' ? palette.O : palette[type];
+    const n = type==='A' ? Math.round(x*3) : Math.floor(x);
+    const fill = colors[Math.min(Math.max(0,n),colors.length-1)];
+    const title = !Number.isInteger(x) ? ` title="${+x.toFixed(7)}"` : '';
+    return `<td${second?' class="second"':''}${title} style="--fill:${fill}">${fmt(x,type)}</td>`;
+  }).join('')+'</tr>').join('');
+  const head = opt.head ? ` data-head="${opt.head}"` : '';
+  return `<table${head} aria-label="${label}，${data.length} 行 ${data[0].length} 列"><tbody>${rows}</tbody></table>`;
+}
+function figure(name, type, data, formula, opt={}) {
+  let grid = matrix(data,type,name,opt);
+  if (opt.ids || opt.cols) {
+    const ids = opt.ids ? '<span class="row-ids">'+opt.ids.map(id=>'<span>'+id+'</span>').join('')+'</span>' : '';
+    const cols = opt.cols ? '<span class="col-ids">'+opt.cols.map(id=>'<span>'+id+'</span>').join('')+'</span>' : '';
+    grid = '<div class="indexed">'+ids+cols+grid+'</div>';
+  }
+  return `<figure class="${type} ${opt.cls||''}" data-node="${name}"><figcaption>${formula}</figcaption>${grid}</figure>`;
+}
+function block(name, makeTerm) {
+  const direction = name === 'W' ? 'vertical' : 'horizontal';
+  const cells = [1, 2].map(i => `<span>${makeTerm(i)}</span>`).join('');
+  return `<span class="block ${name} ${direction}">${cells}</span>`;
+}
+const wires = '<svg class="wires" aria-hidden="true"></svg>';
+function pen(scope) {
+  const svg=scope.querySelector(':scope > .wires');
+  const origin=svg.getBoundingClientRect(), parts=[];
+  svg.setAttribute('viewBox', '0 0 '+origin.width+' '+origin.height);
+  function box(selector) {
+    const el=scope.querySelector(selector);
+    const {left,top,width,height}=el.getBoundingClientRect();
+    const l=left-origin.left,t=top-origin.top;
+    return {l,t,r:l+width,b:t+height,x:l+width/2,y:t+height/2};
+  }
+  function line(...pts) {
+    parts.push(`<path d="M${pts.map(p=>p.join(' ')).join(' L')}"/>`);
+  }
+  function arrow(x1,y1,x2,y2) {
+    const length=Math.hypot(x2-x1,y2-y1);
+    const dx=(x2-x1)/length, dy=(y2-y1)/length;
+    const x=x2-5.5*dx,y=y2-5.5*dy;
+    line([x1,y1],[x+dx,y+dy]);
+    parts.push(`<polygon points="${x2},${y2} ${x+3*dy},${y-3*dx} ${x-3*dy},${y+3*dx}"/>`);
+  }
+  function down(x,y,y2){arrow(x,y,x,y2)}
+  function dot(x,y){parts.push(`<circle cx="${x}" cy="${y}" r="2"/>`)}
+  function group(name,draw) {
+    parts.push(`<g class="${name}">`);
+    draw();
+    parts.push('</g>');
+  }
+  const flush=()=>{svg.innerHTML=parts.join('')};
+  return {box,line,arrow,down,dot,group,flush,width:origin.width};
+}
+function fanOut(p) {
+  const {box,line,down,dot}=p;
+  const x=box('.input'), branch=x.b+10;
+  const tri=names.map(n=>box('.triple .'+n));
+  line([x.x,x.b+3],[x.x,branch]);
+  line([tri[0].x,branch],[tri[2].x,branch]);
+  dot(x.x,branch);
+  tri.forEach(fig=>down(fig.x,branch,fig.t-3));
+}
+function drawWeights() {
+  $('.weights').innerHTML = [...names,'O'].map(n=>{
+    const vertical = n==='O', tone = vertical ? 'W' : n;
+    const terms = block(tone, i=>weight(n+i));
+    return `<div class="weight">
+      <figure class="${tone} ${vertical?'by-row':'by-col'}" data-node="W${n}">
+        <figcaption><span>${weight(n)}</span> = ${terms}</figcaption>
+        <div class="split">
+          ${matrix(W[n],tone,'W'+n+'，分给两个 GPU 的权重')}
+          <div class="head-labels"><span class="first">GPU 0</span><span class="second">GPU 1</span></div>
+        </div>
+      </figure>
+    </div>`;
+  }).join('');
+}
+
+const symT=i=>sym('t',i);
+const sequence=(n,fn)=>Array.from({length:n},(_,i)=>fn(i));
+const oneHot=ids=>ids.map(c=>sequence(4,k=>Number(c===k)));
+const idsOf=x=>x.map((_,i)=>i+1);
+const columns=(x,h)=>x.map(r=>r.slice(h*2,h*2+2));
+const softmax=row=>causalSoftmax(row,row.length-1);
+const num=x=>String(+x.toFixed(2));
+const gpuTitle=(g,text,extra='')=>`<h3>GPU ${g}<span>${text}</span>${extra?`<span>${extra}</span>`:''}</h3>`;
+const downIcon='<i class="down" aria-hidden="true"></i>';
+const productSign=x=>`<span class="op" aria-hidden="true">${x}</span>`;
+const orderText=ids=>ids.map(symT).join(' · ');
+function exchange(title,toRight,toLeft,labels=['GPU 0','GPU 1']) {
+  const line=(s,g)=>`<div class="transfer tint${g}" aria-label="GPU ${g} 发往 GPU ${1-g}"><i class="${g?'left':''}"></i><span>${s}</span><i class="${g?'':'right'}"></i></div>`;
+  return `<div class="exchange"><strong>${title}</strong>
+    <div class="peer tint0">${labels[0]}</div><div class="peer tint1">${labels[1]}</div>
+    <div class="transfers">${line(toRight,0)}${line(toLeft,1)}</div>
+  </div>`;
+}
+function linkDown(p,src,dst) {
+  const a=p.box(src),b=p.box(dst);
+  p.down(a.x,a.b+4,b.t-4);
+}
+function bridge(p,inputs,target) {
+  const boxes=inputs.map(p.box),dst=p.box(target);
+  const y=Math.max(...boxes.map(b=>b.b))+12;
+  p.line([boxes[0].x,y],[boxes.at(-1).x,y]);
+  for (const b of boxes) p.line([b.x,b.b+4],[b.x,y]);
+  p.dot(dst.x,y); p.down(dst.x,y,dst.t-4);
+}
+function drawIn(selector,fn) {
+  document.querySelectorAll(selector).forEach((scope,g)=>{
+    const p=pen(scope); fn(p,g); p.flush();
+  });
+}
+
+
+const state={mode:'A'};
+const partial=r=>`Y<sup>(${r})</sup>`;
+function shard(X,r) {
+  const weights={O:W.O.slice(2*r,2*r+2)}, card={weights};
+  for(const n of names) {
+    weights[n]=columns(W[n],r);
+    card[n]=multiply(X,weights[n]);
+  }
+  card.S=multiply(card.Q,transpose(card.K)).map(row=>row.map(x=>x/Math.sqrt(dh)));
+  card.A=card.S.map(causalSoftmax);
+  card.H=multiply(card.A,card.V);
+  card.Y=multiply(card.H,weights.O);
+  return card;
+}
+function lane(c,r){
+  const i=r+1,n=name=>sym(name,i),w=name=>weight(name+i);
+  const shards=names.map(k=>figure('W'+k+i,k,c.weights[k],w(k))).join('');
+  const projected=names.map(k=>figure(k+i,k,c[k],eq(n(k),'X'+w(k)))).join('');
+  return `<article class="gpu">${gpuTitle(r,'Head '+i)}
+    <div class="shards">${shards}</div><div class="local-proj">${projected}</div>
+    ${figure('S','S',c.S,eq(n('S'),n('Q')+n('K')+'<sup>T</sup> / '+scale))}
+    ${figure('A','A',c.A,eq(n('A'),'softmax('+n('S')+' + M)'),{causal:idsOf(c.S)})}
+    <div class="local-product">${figure('H','H',c.H,eq(n('H'),n('A')+n('V')),{head:i})}${productSign('×')}${figure('WO','W',c.weights.O,w('O'))}</div>
+    ${figure('Y','Y',c.Y,eq(partial(r),n('H')+w('O')),{cls:'partial'})}${wires}
+  </article>`;
+}
+function display(){
+  const X=oneHot(state.mode==='A'?[0,1,2]:[2,3,0]);
+  const cards=[0,1].map(r=>shard(X,r));
+  drawWeights();
+  $('.share').innerHTML=figure('X','X',X,'X · 请求 '+state.mode)+wires;
+  $('.lanes').innerHTML=cards.map(lane).join('');
+  $('.transfer-zone').innerHTML=exchange('All-Reduce · SUM',partial(0),partial(1));
+  const concat=X.map((_,j)=>cards.flatMap(c=>c.H[j]));
+  const Y=cards[0].Y.map((row,j)=>row.map((x,k)=>x+cards[1].Y[j][k]));
+  const part=i=>sym('H',i)+weight('O'+i);
+  $('.sum').innerHTML=`<div class="derivation"><span>Y =</span>${block('O',i=>sym('H',i))}${block('W',i=>weight('O'+i))}
+      <span>= ${part(1)} + ${part(2)}</span><span>= ${partial(0)} + ${partial(1)}</span></div>
+    <div class="numeric">${figure('concat','O',concat,'O = Concat(H₁, H₂)')}${productSign('×')}${figure('WO','W',W.O,weight('O'),{cls:'by-row'})}
+      ${productSign('=')}${figure('p0','Y',cards[0].Y,partial(0))}${productSign('+')}${figure('p1','Y',cards[1].Y,partial(1))}
+      ${productSign('=')}${figure('sum','Y',Y,'Y')}</div>
+    <div class="result-line">两卡各持一份 Y · 左侧分块乘法用于核对，无需跨卡拼接 H</div>`;
+}
+function connect(){
+  drawIn('.share',p=>{
+    const x=p.box('.X table');
+    const origin=$('.share').getBoundingClientRect();
+    [...document.querySelectorAll('.lanes .gpu')].forEach((e,i)=>{
+      const r=e.getBoundingClientRect(),end=r.left-origin.left+r.width/2;
+      p.line([i?x.r+6:x.l-6,x.y],[end,x.y]);
+      p.down(end,x.y,origin.height-5);
+    });
+  });
+  drawIn('.lanes .gpu',p=>{
+    names.forEach(n=>linkDown(p,'.shards .'+n,'.local-proj .'+n));
+    const q=p.box('.local-proj .Q'),k=p.box('.local-proj .K'),v=p.box('.local-proj .V');
+    const s=p.box('.S'),a=p.box('.A'),h=p.box('.local-product .H');
+    const y=k.b+11,bar=a.b+12,x=p.width*.94;
+    p.line([q.x,q.b+4],[q.x,y],[k.x,y],[k.x,k.b+4]);
+    p.dot(k.x,y);p.down(k.x,y,s.t-4);linkDown(p,'.S','.A');
+    p.line([v.x,v.b+4],[v.x,y],[x,y],[x,bar],[h.x,bar]);
+    p.line([a.x,a.b+4],[a.x,bar]);p.dot(a.x,bar);p.down(h.x,bar,h.t-4);
+    bridge(p,['.local-product .H','.local-product .W'],'.partial');
+  });
+}
+
+
+function render(){
+  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===state.mode)));
+  display();
+  connect();
+}
+document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>{
+  state.mode=b.dataset.mode; render();
+}));
+render();
+new ResizeObserver(connect).observe($('main'));
+document.fonts.ready.then(connect);
+window.addEventListener('beforeprint',connect);
+window.addEventListener('afterprint',connect);
+
+
+})();
+</script>
+</body>
+</html>

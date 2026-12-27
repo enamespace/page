@@ -1,0 +1,47 @@
+/* Source Code Pro · SIL Open Font License 1.1 · fonts/OFL.txt */
+@font-face {
+  font-family: "Source Code Pro";
+  src: url("fonts/source-code-pro-medium.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Source Code Pro";
+  src: url("fonts/source-code-pro-semibold.ttf") format("truetype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Source Code Pro";
+  src: url("fonts/source-code-pro-bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+header > .site-index {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  padding: 5px 0;
+  color: var(--accent);
+  font-size: var(--detail);
+  font-weight: 600;
+  text-decoration: none;
+}
+header > .site-index::after {
+  content: "";
+  height: 1.25em;
+  width: 1px;
+  margin: 0 17px 0 10px;
+  background: var(--line);
+}
+header > .site-index + h1 { margin-right: auto }
+header > .site-index:hover { color: var(--ink) }
+header > .site-index:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+@media print {
+  header > .site-index { display: none }
+}

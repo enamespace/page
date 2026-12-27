@@ -1,0 +1,650 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DP · Attention 的数据并行</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/site.css">
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #163732;
+    --muted: #4f6a66;
+    --accent: #117665;
+    --line: #d3e3df;
+    --wire: #578a81;
+    --first: #137568;
+    --second: #365f9a;
+    --wash: #f5f9f8;
+    --cell: clamp(18px, 1.55vw, 24px);
+    --unit: clamp(11.5px, 1vw, 14px);
+    --formula: clamp(13px, 1.12vw, 16px);
+    --detail: clamp(12px, .95vw, 14px);
+    --number-width: clamp(33px, 3.48vw, 60px);
+  }
+  * { box-sizing: border-box }
+  body {
+    margin: 0;
+    color: var(--ink);
+    background: var(--wash);
+    font: 500 13px/1.35 "Source Code Pro", "PingFang SC", "Microsoft YaHei", monospace;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { width: 100%; min-width: 920px; margin: auto; padding: 18px clamp(16px, 2vw, 40px) 14px }
+  h1, h2, h3, p, figure { margin: 0 }
+  sub, sup { font-size: .73em; line-height: 0 }
+  header, .meta, .section-title, h3, .mask-note {
+    display: flex;
+    align-items: center;
+  }
+  header { justify-content: space-between; margin-bottom: 8px }
+  h1 { display: flex; align-items: center; gap: 12px; font-size: clamp(21px, 1.8vw, 26px); letter-spacing: -.04em }
+  h1 em { color: var(--accent); font-size: .83em; font-style: normal; letter-spacing: .02em }
+  .meta { color: var(--muted); font-size: var(--detail) }
+  .meta span { line-height: 1.1 }
+  .meta span + span { border-left: 1px solid #b9cec7; margin-left: 10px; padding-left: 10px }
+  .section-title { flex: 1; gap: 10px; font-size: clamp(15px, 1.3vw, 18px); font-weight: 700 }
+  .section-title::after { content: ""; flex: 1; height: 1px; background: var(--line) }
+  .section-title span { font-size: .92em; color: var(--accent) }
+
+  /* One equation per figure. Each GPU contains two side-by-side attention heads. */
+  figure {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-self: center;
+    width: max-content;
+  }
+  figcaption {
+    display: block;
+    line-height: 1.35;
+    margin-bottom: 5px;
+    font-size: var(--formula);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  table {
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: var(--unit);
+    line-height: 1;
+    font-weight: 500;
+    color: #102e29;
+    border: 1px solid var(--edge);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+  td {
+    height: var(--cell);
+    min-width: var(--cw, calc(var(--cell) + 2px));
+    padding: 0;
+    background: var(--fill);
+    border: 0 solid var(--grid);
+    text-align: center;
+  }
+  td + td { border-left-width: 1px }
+  tr + tr td { border-top-width: 1px }
+  .Q { --edge: #6cb386; --grid: #84c198; --tone: #207549 }
+  .K { --edge: #ca7d9a; --grid: #db9db4; --tone: #a83664 }
+  .V { --edge: #d18b4d; --grid: #dfa268; --tone: #a24f17 }
+  .W { --edge: #c6a140; --grid: #d7b85e; --tone: #8d6303 }
+  .S { --edge: #bb9670; --grid: #c9ae92 }
+  .S, .A, .H, .O, .Y { --cw: var(--number-width) }
+  .A, .H, .O, .Y { --edge: #56a399; --grid: #80bcb3; --tone: #126f63 }
+  .H table[data-head="2"] { --edge: #779ec8; --grid: #96b8dc }
+  .O .second, .H .second { --grid: #96b8dc }
+  .projection .O td:nth-child(3) { border-left: 2px solid #658eae }
+  .projection .O table { border-right-color: #779ec8 }
+  .first { color: var(--first) }
+  .second { color: var(--second) }
+  .O td.second, .H td.second { color: #102e42 }
+  .X { --edge: #8ca6a0; --grid: #b2c7c1 }
+  .masked {
+    color: #455c57;
+    background: repeating-linear-gradient(135deg, #e0eae7 0 3px, #cfddd9 3px 4px);
+  }
+  .lhs, .projection .W figcaption { color: var(--tone, var(--ink)) }
+
+  /* A single scalable stroke forms both the radical and its overbar. */
+  .root {
+    display: inline-block;
+    position: relative;
+    line-height: 1;
+    padding: 0 .09em 0 .87em;
+    vertical-align: baseline;
+  }
+  .root svg {
+    position: absolute;
+    inset: -.1em 0 auto;
+    width: 100%;
+    height: 1.22em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.35;
+    stroke-linejoin: miter;
+  }
+  .root-sign { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+
+  .overview { font-size: clamp(13px, 1.07vw, 16px); color: #375b54; line-height: 1.7 }
+  .heading { display: flex; align-items: center; gap: 12px; margin: 16px 0 9px }
+  .section-title small { color: var(--muted); font-size: var(--detail); font-weight: 500 }
+  button {
+    font: 600 var(--detail)/1.3 "Source Code Pro", "PingFang SC", "Microsoft YaHei", monospace;
+    color: #41655f;
+    background: transparent;
+    padding: 4px 10px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button:hover { background: #edf5f3 }
+  button:focus-visible { outline: 2px solid #2360a8; outline-offset: 2px }
+  .weights {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    padding: 12px 0;
+    background: white;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  /* Bracket notation for block rows and block columns. */
+  .block {
+    display: inline-flex;
+    position: relative;
+    align-items: stretch;
+    vertical-align: middle;
+    margin: 0 .08em;
+    padding: .05em .23em;
+    font-weight: 600;
+    line-height: 1.15;
+    color: var(--tone, var(--ink));
+  }
+  .block::before, .block::after {
+    position: absolute;
+    content: "";
+    top: 0;
+    bottom: 0;
+    width: .26em;
+    border: 1.3px solid currentColor;
+  }
+  .block::before { left: 0; border-right: 0 }
+  .block::after { right: 0; border-left: 0 }
+  .block > span { padding: .1em .43em .18em; text-align: center }
+  .horizontal > span + span { border-left: 1px solid currentColor }
+  .vertical { flex-direction: column }
+  .vertical > span + span { border-top: 1px solid currentColor }
+
+  .weight { display: grid; justify-items: center; align-items: start }
+  .weight + .weight { border-left: 1px solid var(--line) }
+  .weight figcaption {
+    display: flex;
+    height: 3.2em;
+    align-items: center;
+    gap: .35em;
+    margin-bottom: 8px;
+    color: var(--tone);
+  }
+  .weights { --cw: clamp(23px, 1.95vw, 30px) }
+  .weight .split { width: min-content }
+  .weight table { width: 100% }
+  .split { position: relative }
+  .by-col td:nth-child(3) { border-left: 1.5px dashed var(--tone) }
+  .by-row tr:nth-child(3) td { border-top: 1.5px dashed var(--tone) }
+  .head-labels {
+    display: flex;
+    gap: 4px;
+    font-size: clamp(11px, .9vw, 13px); font-weight: 600;
+    line-height: 1.1;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .head-labels span { position: relative; flex: 1; display: grid; place-items: center }
+  .head-labels span::before { position: absolute; content: ""; border: 1px solid currentColor; opacity: .65 }
+  .by-col .head-labels { margin-top: 4px }
+  .by-col .head-labels span { padding-top: 6px }
+  .by-col .head-labels span::before { inset: 0 0 auto; height: 3px; border-top: 0 }
+  .weight .by-row .split { margin-right: 27px }
+  .by-row .head-labels { position: absolute; flex-direction: column; inset: 0 auto 0 calc(100% + 4px) }
+  .by-row .head-labels span { padding-left: 7px }
+  .by-row .head-labels span::before { inset: 0 auto 0 0; width: 3px; border-left: 0 }
+
+  .flow { position: relative }
+  .lanes, .dispatch { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: clamp(14px, 1.5vw, 30px) }
+  .gpu {
+    background: white;
+    border: 1px solid #bfd8d1;
+    border-radius: 8px;
+    position: relative;
+    min-width: 0;
+  }
+  h3 {
+    justify-content: center;
+    gap: 10px;
+    padding: 8px 0;
+    background: #e6f2ee;
+    border-bottom: 1px solid #cde2dc;
+    color: #155d51;
+    font-size: clamp(15px, 1.22vw, 18px);
+    border-radius: 7px 7px 0 0;
+    font-weight: 700;
+  }
+  h3 span {
+    color: #38675f;
+    padding-left: 10px;
+    border-left: 1px solid #9dc4ba;
+    font-size: .9em;
+    line-height: 1.05;
+    font-weight: 500;
+  }
+  .triple, .projection { display: grid; align-items: start }
+  .triple { grid-template-columns: repeat(3,1fr); margin: 28px 0 0; column-gap: 2% }
+  .input { margin: 13px auto 0 }
+  /* The two head columns live inside one request and one model replica. */
+  .attention {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 34px;
+  }
+  .head {
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: 28px;
+    position: relative;
+  }
+  .head + .head::before {
+    content: "";
+    position: absolute;
+    inset: 5px auto 0 0;
+    width: 1px;
+    background: var(--line);
+  }
+  .head-name {
+    margin: 0 0 -14px;
+    font-size: var(--formula);
+    font-weight: 700;
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .8em;
+  }
+  .head-name::before, .head-name::after {
+    content: "";
+    width: clamp(32px, 4.2vw, 74px);
+    height: 1px;
+    background: currentColor;
+    opacity: .35;
+  }
+  .slices {
+    width: 94%;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .head .H .lhs { color: var(--first) }
+  .head[data-head="2"] .H .lhs { color: var(--second) }
+  .operator {
+    font-size: calc(var(--formula) * 1.5);
+    line-height: 1;
+    color: #416c64;
+    text-align: center;
+    margin-top: calc(var(--formula) * 1.35 + 5px);
+  }
+  .projection {
+    margin: 35px 0 0;
+    grid-template-columns: 50% 14% 22% 14%;
+    align-items: center;
+  }
+  /* Keep the left half of Concat directly under Head 1 and W_O under Head 2. */
+  .projection .O { transform: translateX(calc(var(--number-width) + .5px)) }
+  .projection .Y {
+    grid-column: 1 / -1;
+    margin-top: 35px;
+    --cw: calc(var(--number-width) + 3px);
+    --cell: clamp(21px, 1.8vw, 28px);
+    --unit: clamp(13px, 1.09vw, 16px);
+  }
+  .projection .Y figcaption { font-size: calc(1.1 * var(--formula)) }
+  .result { grid-column: 1 / -1; margin: 6px 0 16px; text-align: center; font-weight: 600; font-size: var(--detail); color: var(--accent) }
+  .result::before { content: "↓"; display: block; color: var(--wire); font-size: 16px; line-height: 1; margin-bottom: 3px }
+  .A td:not(.masked):hover, .S td:hover { box-shadow: inset 0 0 0 1.5px #115d50 }
+  /* Follow a head through its local Q/K/V columns and the concatenated output. */
+  .gpu:has(.head[data-head="1"] :is(figure:hover,.head-name:hover,.head-name:focus-visible), .projection .W tr:nth-child(-n+2):hover, :is(.triple,.projection .O) td:nth-child(-n+2):hover) {
+    --trace-ink-one: var(--first);
+  }
+  .gpu:has(.head[data-head="2"] :is(figure:hover,.head-name:hover,.head-name:focus-visible), .projection .W tr:nth-child(n+3):hover, :is(.triple,.projection .O) td:nth-child(n+3):hover) {
+    --trace-ink-two: var(--second);
+  }
+  .attention table[data-head="1"] { outline: 1.5px solid var(--trace-ink-one, transparent); outline-offset: 1px }
+  .attention table[data-head="2"] { outline: 1.5px solid var(--trace-ink-two, transparent); outline-offset: 1px }
+  :is(.triple,.projection .O) tr:last-child td:nth-child(-n+2) { box-shadow: inset 0 -3px var(--trace-ink-one, transparent) }
+  :is(.triple,.projection .O) tr:last-child td:nth-child(n+3) { box-shadow: inset 0 -3px var(--trace-ink-two, transparent) }
+  .projection .W tr:nth-child(-n+2) td:first-child { box-shadow: inset 3px 0 var(--trace-ink-one, transparent) }
+  .projection .W tr:nth-child(n+3) td:first-child { box-shadow: inset 3px 0 var(--trace-ink-two, transparent) }
+  .head-name:focus-visible { outline: 1px solid currentColor; outline-offset: 2px }
+  .wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+  .wires path { fill: none; stroke: var(--wire); stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round }
+  .wires polygon, .wires circle { fill: var(--wire) }
+  .wires .first { --wire: #288f80 }
+  .wires .second { --wire: #517eb7 }
+  .mask-note { gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: var(--detail) }
+  .mask-note .masked { width: 13px; height: 13px; border: 1px solid #80bcb3; border-radius: 2px }
+  .mask-note b { color: var(--ink) }
+  .mask-note .precision { margin-left: auto }
+  .token { display: inline-block; text-align: center; min-width: 2.4em; line-height: 1.8; background: #e2eeea; border-radius: 3px; font-size: var(--detail); color: #315f57 }
+  .dispatch .route { display: flex; flex-direction: column; align-items: center; gap: 5px }
+  .route::after { content: ""; width: 8px; height: 16px; background: var(--wire); clip-path: polygon(42% 0,58% 0,58% 62%,100% 62%,50% 100%,0 62%,42% 62%) }
+  .request { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--formula) }
+  .request b { margin-right: 6px; color: var(--ink); font-weight: 600 }
+  .dispatch { margin: 8px 0 4px }
+  @media print {
+    @page { size: A4 portrait; margin: 6mm }
+    body { print-color-adjust: exact; -webkit-print-color-adjust: exact }
+    main { zoom: .70 }
+    .switch { visibility: hidden }
+  }
+  .switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: 1px solid #b9d2cb;
+    background: white;
+    border-radius: 6px;
+    padding: 5px 10px;
+  }
+
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="site-index" href="../index.html" aria-label="返回图解目录">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
+        <path d="M1 1h6v6H1zM1 9h6v6H1zM9 9h6v6H9z"/><path d="M9 1h6v6H9z" opacity=".5"/>
+      </svg>图解目录
+    </a>
+    <h1>Attention 的数据并行<em>DP</em></h1>
+    <div class="meta"><span>Prefill</span><span>T = 3</span><span>d = 4</span><span>2 heads</span><span>d<sub>h</sub> = 2</span></div>
+  </header>
+  <p class="overview">DP 按请求切分批次。两张 GPU 各用一份完整模型，同时处理不同请求以提高吞吐量。前向计算无需卡间通信。</p>
+  <section aria-labelledby="weight-title">
+    <div class="heading">
+      <h2 class="section-title" id="weight-title"><span>01</span>权重矩阵<small>两卡各有一份完整权重 · 虚线标出各头的分块</small></h2>
+    </div>
+    <div class="weights"></div>
+  </section>
+  <section class="flow" aria-labelledby="flow-title">
+    <div class="heading">
+      <h2 class="section-title" id="flow-title"><span>02</span>请求分发与计算<small>各头独立做 softmax，输出按列拼接</small></h2>
+      <button type="button" class="switch"><span aria-hidden="true">⇄</span> 交换两卡的请求</button>
+    </div>
+    <div class="dispatch" aria-label="按请求划分批次"></div>
+    <div class="lanes"></div>
+  </section>
+  <footer class="mask-note">
+    <span class="masked" aria-hidden="true"></span><b>因果掩码</b>
+    <span>M<sub>jk</sub> = 0 (k ≤ j), −∞ (k &gt; j)</span>
+    <span class="precision">每卡独立读写 KV · 数值最多显示两位小数</span>
+  </footer>
+  <noscript>请启用 JavaScript 查看矩阵。</noscript>
+</main>
+<script>
+'use strict';
+const W = {
+  Q: [[0, 0, 1, 1], [1, 1, 0, 0], [2, 2, 3, 3], [0, 1, 1, 0]],
+  K: [[0, 2, 1, 2], [1, 1, 2, 1], [2, 0, 3, 0], [1, 0, 0, 1]],
+  V: [[0, 2, 0, 1], [2, 0, 2, 1], [4, 4, 1, 1], [1, 1, 0, 2]],
+  O: [[1, 0, 1, 0], [0, 1, 0, 1], [2, 1, 0, 0], [0, 1, 1, 1]]
+};
+const names = ['Q', 'K', 'V'];
+const dh = 2;
+const transpose = a => a[0].map((_, j) => a.map(row => row[j]));
+const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+function multiply(a, b) {
+  const cols = transpose(b);
+  return a.map(row => cols.map(col => dot(row, col)));
+}
+function causalSoftmax(row, j) {
+  const max = Math.max(...row.slice(0, j + 1));
+  const exp = row.map((s, k) => k <= j ? Math.exp(s - max) : 0);
+  const total = exp.reduce((a, b) => a + b);
+  return exp.map(x => x / total);
+}
+const palette = {
+  Q: ['#d0f0d6', '#bceac9', '#91dbac', '#65c88c'],
+  K: ['#f9dbe7', '#f6c9da', '#eea8c2', '#e789ae'],
+  V: ['#ffe3c6', '#ffdbb3', '#ffc185', '#f9ac68', '#f59c51'],
+  W: ['#fff0ac', '#ffe895', '#f9d560'],
+  X: ['#dce9e5', '#c4d9d4'],
+  S: ['#f5e7d6', '#f1dfc9', '#ebd0b1', '#e7c49e', '#deb38a', '#dcae7f', '#d9aa79'],
+  A: ['#cfefeb', '#c3e8e1', '#98dbcd', '#75cbbb'],
+  O: ['#cfefeb', '#b3e8de', '#86d6c9'],
+  O2: ['#e3efff', '#c5defb', '#a6caf4'],
+  Y: ['#cfefeb', '#b9eae2', '#96dfd3', '#77d3c5', '#5ec6b7']
+};
+const scale = `<span class="root"><span class="root-sign">√</span>d<sub>h</sub><svg
+    viewBox="0 0 26 17" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M.4 9.7 L3.6 8.1 L6.6 15.1 L10.2 1.1 H26"/>
+  </svg></span>`;
+
+// Each request stays on a single replica for the entire forward pass.
+const requests = { A: [0,1,2], B: [2,3,0] };
+const state = {order: ['A','B']};
+function runRequest(label) {
+  const x = requests[label].map(d => W.Q.map((_,j) => Number(j === d)));
+  const card = {x, Q:multiply(x,W.Q), K:multiply(x,W.K), V:multiply(x,W.V)};
+  card.heads = [0,1].map(i => {
+    const columns = rows => rows.map(row=>row.slice(i*dh,(i+1)*dh));
+    const Q = columns(card.Q), K = columns(card.K), V = columns(card.V);
+    const S = multiply(Q,transpose(K)).map(row=>row.map(s=>s/Math.sqrt(dh)));
+    const A = S.map(causalSoftmax);
+    return {Q,K,V,S,A,H:multiply(A,V)};
+  });
+  // Keep S and A per head. Concatenate only the two A_h V_h outputs.
+  card.O = x.map((_,r)=>card.heads.flatMap(head=>head.H[r]));
+  card.Y = multiply(card.O,W.O);
+  return card;
+}
+
+function fmt(x,type) {
+  if (x > 0 && x < .005) return '&lt;.01';
+  if (type==='A' && x > .995 && x < 1) return '&gt;.99';
+  return String(+x.toFixed(2));
+}
+const $ = s => document.querySelector(s);
+const sym = (name,i) => `${name}<sub>${i}</sub>`;
+const weight = n => sym('W',n);
+const lhs = text => `<span class="lhs">${text}</span>`;
+const eq = (a,b) => `${lhs(a)} = ${b}`;
+const op = x => `<span class="operator" aria-hidden="true">${x}</span>`;
+function matrix(data, type, label, opt={}) {
+  const rows = data.map((row,r)=>'<tr>'+row.map((x,c)=>{
+    if (type==='A' && c>r)
+      return '<td class="masked" title="未来位置，权重为 0">0</td>';
+    const second = (type==='H' && opt.head===2) || (type==='O' && c>=dh);
+    const colors = second ? palette.O2 : type==='H' ? palette.O : palette[type];
+    const n = type==='A' ? Math.round(x*3) : Math.floor(x);
+    const fill = colors[Math.min(n,colors.length-1)];
+    const title = !Number.isInteger(x) ? ` title="${+x.toFixed(7)}"` : '';
+    return `<td${second?' class="second"':''}${title} style="--fill:${fill}">${fmt(x,type)}</td>`;
+  }).join('')+'</tr>').join('');
+  const head = opt.head ? ` data-head="${opt.head}"` : '';
+  return `<table${head} aria-label="${label}，${data.length} 行 ${data[0].length} 列"><tbody>${rows}</tbody></table>`;
+}
+function figure(name, type, data, formula, opt={}) {
+  const grid = matrix(data,type,name,opt);
+  return `<figure class="${type} ${opt.cls||''}" data-node="${name}"><figcaption>${formula}</figcaption>${grid}</figure>`;
+}
+function block(name, makeTerm) {
+  const direction = name === 'W' ? 'vertical' : 'horizontal';
+  const cells = [1, 2].map(i => `<span>${makeTerm(i)}</span>`).join('');
+  return `<span class="block ${name} ${direction}">${cells}</span>`;
+}
+function drawWeights() {
+  $('.weights').innerHTML = [...names,'O'].map(n=>{
+    const vertical = n==='O', tone = vertical ? 'W' : n;
+    const terms = block(tone, i=>weight(n+i));
+    return `<div class="weight">
+      <figure class="${tone} ${vertical?'by-row':'by-col'}" data-node="W${n}">
+        <figcaption><span>${weight(n)}</span> = ${terms}</figcaption>
+        <div class="split">
+          ${matrix(W[n],tone,'W'+n+'，每张卡保留完整权重')}
+          <div class="head-labels"><span class="first">Head 1</span><span class="second">Head 2</span></div>
+        </div>
+      </figure>
+    </div>`;
+  }).join('');
+}
+function qkv(card, label) {
+  const input=sym('X',label);
+  const x=figure('X','X',card.x,lhs(input),{cls:'input'});
+  const trio=names.map(n=>figure(n,n,card[n],eq(n,input+weight(n)),{cls:'by-col'})).join('');
+  return x + `<div class="triple">${trio}</div>`;
+}
+function attention(card) {
+  const columns = card.heads.map((head,index)=>{
+    const i = index+1;
+    const name = n=>sym(n,i);
+    const node = (n,formula)=>figure(n+i,n,head[n],formula,{head:i});
+    const inputs = names.map(n=>node(n,lhs(name(n)))).join('');
+    return `<div class="head" data-head="${i}" role="group" aria-label="Head ${i}">
+      <h4 class="head-name ${i===1?'first':'second'}" tabindex="0">Head ${i}</h4>
+      <div class="slices">${inputs}</div>
+      ${node('S',eq(name('S'),name('Q')+name('K')+'<sup>T</sup> / '+scale))}
+      ${node('A',eq(name('A'),'softmax('+name('S')+' + M)'))}
+      ${node('H',eq(name('H'),name('A')+name('V')))}
+    </div>`;
+  });
+  return `<div class="attention">${columns.join('')}</div>`;
+}
+function output(card,label) {
+  const concat=figure('O','O',card.O,eq('O',
+    'Concat(<span class="first">'+sym('H',1)+'</span>, <span class="second">'+sym('H',2)+'</span>)'));
+  const wo=figure('WO','W',W.O,weight('O'),{cls:'by-row'});
+  const y=figure('Y','Y',card.Y,eq(sym('Y',label),'O'+weight('O')));
+  return `<div class="projection">${concat}${op('×')}${wo}${y}
+    <div class="result">返回请求 ${label} 的结果</div>
+  </div>`;
+}
+const wires = '<svg class="wires" aria-hidden="true"></svg>';
+function pen(scope) {
+  const svg=scope.querySelector('.wires');
+  const origin=svg.getBoundingClientRect(), parts=[];
+  svg.setAttribute('viewBox', '0 0 '+origin.width+' '+origin.height);
+  function box(selector) {
+    const el=scope.querySelector(selector);
+    const {left,top,width,height}=el.getBoundingClientRect();
+    const l=left-origin.left,t=top-origin.top;
+    return {l,t,r:l+width,b:t+height,x:l+width/2,y:t+height/2};
+  }
+  function line(...pts) {
+    parts.push(`<path d="M${pts.map(p=>p.join(' ')).join(' L')}"/>`);
+  }
+  function arrow(x1,y1,x2,y2) {
+    const length=Math.hypot(x2-x1,y2-y1);
+    const dx=(x2-x1)/length, dy=(y2-y1)/length;
+    const x=x2-5.5*dx,y=y2-5.5*dy;
+    line([x1,y1],[x+dx,y+dy]);
+    parts.push(`<polygon points="${x2},${y2} ${x+3*dy},${y-3*dx} ${x-3*dy},${y+3*dx}"/>`);
+  }
+  function down(x,y,y2){arrow(x,y,x,y2)}
+  function dot(x,y){parts.push(`<circle cx="${x}" cy="${y}" r="2"/>`)}
+  function group(name,draw) {
+    parts.push(`<g class="${name}">`);
+    draw();
+    parts.push('</g>');
+  }
+  const flush=()=>{svg.innerHTML=parts.join('')};
+  return {box,line,arrow,down,dot,group,flush,width:origin.width};
+}
+function fanOut(p) {
+  const {box,line,down,dot}=p;
+  const x=box('.input'), branch=x.b+10;
+  const tri=names.map(n=>box('.triple .'+n));
+  line([x.x,x.b+3],[x.x,branch]);
+  line([tri[0].x,branch],[tri[2].x,branch]);
+  dot(x.x,branch);
+  tri.forEach(fig=>down(fig.x,branch,fig.t-3));
+}
+function render() {
+  display();
+  connect();
+}
+drawWeights();
+function lane(label,gpu) {
+  const card=runRequest(label);
+  return `<article class="gpu" data-request="${label}">
+    <h3>GPU ${gpu}<span>请求 ${label}</span></h3>
+    ${qkv(card,label)}
+    ${attention(card)}
+    ${output(card,label)}
+    ${wires}
+  </article>`;
+}
+function display() {
+  $('.dispatch').innerHTML=state.order.map(label=>
+    `<div class="route"><div class="request"><b>请求 ${label}</b>${requests[label].map((_,i)=>`<span class="token">${sym(label.toLowerCase(),i+1)}</span>`).join('')}</div></div>`
+  ).join('');
+  $('.lanes').innerHTML=state.order.map(lane).join('');
+}
+function connect() {
+  document.querySelectorAll('.gpu').forEach(scope=>{
+    const p=pen(scope);
+    const {box,line,down,dot}=p;
+    fanOut(p);
+    const q=box('.triple .Q'), k=box('.triple .K'), v=box('.triple .V');
+    // Q, K and V share a single local reshape into the two head columns.
+    const fork=q.b+13;
+    line([q.x,q.b+4],[q.x,fork],[v.x,fork],[v.x,v.b+4]);
+    line([k.x,k.b+4],[k.x,fork]);
+    dot(k.x,fork);
+
+    const concat=box('.projection .O'), out=box('.projection .O table');
+    for (const i of [1,2]) {
+      const local=sel=>box(`.head[data-head="${i}"] ${sel}`);
+      const title=local('.head-name');
+      const [qi,ki,vi]=names.map(n=>local('.slices .'+n));
+      const s=local('.S'), a=local('.A'), h=local('.H');
+      const branch=ki.b+11, join=a.b+11;
+      dot(title.x,fork);
+      down(title.x,fork,title.t-4);
+      line([qi.x,qi.b+4],[qi.x,branch],[ki.x,branch],[ki.x,ki.b+4]);
+      dot(ki.x,branch);
+      down(s.x,branch,s.t-3);
+      down(s.x,s.b+4,a.t-3);
+
+      const rail=local('.slices').r-3;
+      line([vi.x,vi.b+4],[vi.x,branch],[rail,branch],[rail,join],[a.x,join]);
+      line([a.x,a.b+4],[a.x,join]);
+      dot(a.x,join);
+      down(h.x,join,h.t-3);
+
+      // H1 and H2 feed disjoint column ranges of the same output matrix.
+      const x=i===1 ? (out.l+out.x)/2 : (out.r+out.x)/2;
+      const turn=h.b+15;
+      p.group(i===1?'first':'second',()=>{
+        line([h.x,h.b+4],[h.x,turn],[x,turn]);
+        down(x,turn,concat.t-4);
+      });
+    }
+    const wo=box('.projection .W'), y=box('.projection .Y');
+    const join=wo.b+14;
+    line([out.x,out.b+4],[out.x,join],[wo.x,join],[wo.x,wo.b+4]);
+    dot(y.x,join);
+    down(y.x,join,y.t-4);
+    p.flush();
+  });
+}
+$('.switch').addEventListener('click',()=>{state.order.reverse();render()});
+
+render();
+new ResizeObserver(connect).observe($('.flow'));
+document.fonts.ready.then(connect);
+window.addEventListener('beforeprint',connect);
+window.addEventListener('afterprint',connect);
+</script>
+</body>
+</html>

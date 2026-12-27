@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>大模型推理图解 · 目录</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="stylesheet" href="assets/site.css">
+<style>
+  :root {
+    color-scheme:light;
+    --ink:#163732;
+    --sub:#506d68;
+    --accent:#117665;
+    --line:#d1e3dd;
+    --paper:#f5f9f8;
+    --blue:#365f9a;
+    --font:"Source Code Pro","PingFang SC","Microsoft YaHei",monospace;
+  }
+  * {box-sizing:border-box}
+  body {margin:0;background:var(--paper);color:var(--ink);font:500 14px/1.5 var(--font);-webkit-font-smoothing:antialiased}
+  h1,h2,h3,p {margin:0}
+  a {text-decoration:none;color:inherit}
+  button,input {font:inherit;color:inherit}
+  button {cursor:pointer}
+  [hidden] {display:none!important}
+  :focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+  .definitions {position:absolute;width:0;height:0;overflow:hidden}
+  main {width:min(94%,1280px);margin:auto;padding:clamp(24px,3.3vh,48px) 0 36px}
+  header,h1,h2,h3,.topline,.search,.legend,.legend span,.entry {display:flex;align-items:center}
+  header {justify-content:space-between;gap:20px}
+  h1 {font-size:clamp(23px,2.1vw,29px);line-height:1.2;gap:13px;letter-spacing:.01em}
+  h1 svg {width:1.13em;height:1.13em}
+  .search {border:1px solid #c4dad3;border-radius:8px;background:#fff;gap:10px;padding:0 10px 0 12px;color:var(--sub)}
+  .search:focus-within {border-color:var(--accent);box-shadow:0 0 0 3px #15776114}
+  .search input {min-width:0;width:clamp(150px,15vw,220px);font-size:13px;height:39px;outline:0;border:0;background:none;padding:0;color:var(--ink)}
+  .search input::placeholder {color:#69837d}
+  .search input::-webkit-search-cancel-button {display:none}
+  kbd,.search button {display:grid;place-items:center;width:22px;height:22px;font:inherit}
+  kbd {font-size:13px;border:1px solid var(--line);background:var(--paper);border-radius:4px}
+  .search button {padding:0;border:none;border-radius:4px;background:var(--paper)}
+  section {margin-top:clamp(27px,3.8vh,45px)}
+  .topline {margin-bottom:14px;gap:16px}
+  h2 {font-size:clamp(17px,1.34vw,19px);flex:1;gap:12px}
+  h2::after {content:"";height:1px;flex:1;background:var(--line);margin-left:3px}
+  h2 span {font-size:.92em;letter-spacing:.04em;color:var(--accent)}
+  .legend {gap:17px;font-size:13px}
+  .legend span {gap:7px}
+  .legend span::before {content:"";width:10px;height:10px;border:1px solid currentColor;border-radius:2px;background:var(--fill)}
+  .grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(12px,1.2vw,18px)}
+  .topic {min-width:0;border:1px solid #cddfd9;border-radius:11px;background:white;transition:border-color .18s,box-shadow .18s}
+  .topic:hover,.topic:focus-within {border-color:#84b8ac;box-shadow:0 3px 12px #17534b0a}
+  h3 {font-size:clamp(16px,1.28vw,18px);gap:11px;line-height:1.3}
+  h3 b {color:var(--accent);font-size:1.16em;letter-spacing:.015em}
+  .go {width:18px;height:18px;flex:none;color:#639088;transition:transform .18s,color .18s}
+  a:is(:hover,:focus-visible) .go {transform:translateX(3px);color:var(--accent)}
+  .parallel {position:relative;display:flex;gap:clamp(14px,1.6vw,25px);align-items:center;padding:clamp(17px,1.55vw,24px);min-height:106px}
+  .parallel .mini {width:clamp(78px,7.5vw,102px);flex:none}
+  .parallel h3 {padding-right:19px}
+  .parallel p {margin-top:7px;color:var(--sub);font-size:clamp(12px,1vw,14px)}
+  .parallel .go {position:absolute;right:clamp(14px,1.4vw,22px);top:calc(50% - 21px)}
+  .attention {display:flex;flex-direction:column}
+  .primary {display:flex;flex-direction:column;border-radius:10px 10px 0 0}
+  .primary h3 {padding:19px 22px 0}
+  .diagram {display:block;margin:6px auto 9px;width:min(92%,356px)}
+  .entry {border-top:1px solid #e0ebe7;gap:clamp(10px,1.15vw,18px);padding:13px 21px;color:var(--sub);font-size:clamp(12px,1vw,14px)}
+  .entry b {font-weight:600;color:var(--ink);font-size:clamp(13px,1.05vw,15px)}
+  .primary .entry b,.primary .go {color:var(--accent)}
+  .entry .go {margin-left:auto}
+  .secondary {border-radius:0 0 10px 10px}
+  a:is(:hover,:focus-visible) .entry,a.entry:is(:hover,:focus-visible) {background:#eff8f5}
+  .primary:focus-visible,.secondary:focus-visible {outline-offset:-2px}
+  .first {color:#167c6b;--fill:#a2dfd1;--soft:#ddf4ef}
+  .second {color:var(--blue);--fill:#afcef5;--soft:#e2efff}
+  .key {color:#ad4f74;--fill:#eeb2c8;--soft:#fae2ea}
+  .value {color:#b86323;--fill:#ffc18b;--soft:#ffe9d0}
+  .matrix {fill:var(--soft);stroke:currentColor;stroke-width:.95}
+  .cells {fill:var(--fill)}
+  .lines {fill:none;stroke:currentColor;stroke-width:.8;stroke-opacity:.62}
+  .wire,.route {stroke:#54847b;stroke-width:1.3;fill:none;stroke-linejoin:round}
+  .wire {marker-end:url(#tip)}
+  .route {stroke:currentColor;stroke-linecap:round}
+  .mini text,.diagram text {font:600 12px var(--font);fill:currentColor;text-anchor:middle}
+  .diagram text {font-size:13px}
+  .diagram {color:#41645f}
+  .sr {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+  .empty {margin:8vh 0;text-align:center;color:var(--sub)}
+  .empty button {margin-top:12px;border:0;background:none;color:var(--accent);text-decoration:underline;text-underline-offset:4px}
+  @media(max-width:1110px) {
+    main {width:96%}
+    .parallel {gap:12px;padding:16px 13px}
+    .parallel .go {right:12px}
+    .primary h3 {padding:16px 16px 0}
+    .entry {padding:13px 16px;gap:11px}
+  }
+  @media(max-width:969px) {
+    main {width:92%}
+    .grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+    .parallel {gap:18px;padding:17px}
+  }
+  @media(max-width:670px) {
+    header {flex-direction:column;align-items:stretch;gap:18px}
+    .search input {flex:1}
+    kbd {display:none}
+    .grid {grid-template-columns:minmax(0,1fr)}
+    .parallel {min-height:96px}
+    .parallel p,.entry {font-size:13px}
+    .topline {gap:10px}
+    .legend {gap:9px;font-size:12px}
+    h2 {gap:8px}
+  }
+  @media(prefers-reduced-motion:reduce) {* {transition:none!important}}
+  @media print {
+    @page {size:A4 landscape;margin:10mm}
+    body {background:white;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+    .search {display:none}
+    main {width:100%;padding:0;zoom:.88}
+    .grid {grid-template-columns:repeat(3,minmax(0,1fr))}
+  }
+</style>
+</head>
+<body>
+<svg class="definitions" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="tip" viewBox="0 0 6 6" refX="5.7" refY="3" markerUnits="userSpaceOnUse" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 0 6 3 0 6Z" fill="#54847b"/>
+    </marker>
+    <symbol id="arrow" viewBox="0 0 20 20">
+      <path d="M3 10H17M11 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <g id="block">
+      <rect class="matrix" width="32" height="24" rx="2"/>
+      <path class="cells" d="M8 0h8v8H8zM24 0h7v8h-7zM0 8h8v8H0zM16 8h8v8h-8zM8 16h16v8H8z"/>
+      <path class="lines" d="M8 0v24M16 0v24M24 0v24M0 8h32M0 16h32"/>
+    </g>
+    <g id="state">
+      <rect class="matrix" width="48" height="42" rx="3"/>
+      <path class="cells" d="M12 0h24v10.5H12zM0 10.5h12V21H0zM24 10.5h24V21H24zM12 21h12v10.5H12zM36 21h12v10.5H36zM12 31.5h24V42H12z"/>
+      <path d="M24 0h12v21H24zM12 21h12v21H12z" fill="currentColor" opacity=".22"/>
+      <path class="lines" d="M12 0v42M24 0v42M36 0v42M0 10.5h48M0 21h48M0 31.5h48"/>
+    </g>
+    <g id="kvrow">
+      <path d="M0 0h28v11H0z" fill="#efb5c9"/>
+      <path d="M28 0h28v11H28z" fill="#ffc88d"/>
+      <path d="M14 0h14v11H14zM42 0h14v11H42z" fill="white" opacity=".36"/>
+      <path d="M14 0v11M28 0v11M42 0v11" class="lines"/>
+      <rect width="56" height="11" rx="1" fill="none" stroke="currentColor"/>
+    </g>
+  </defs>
+</svg>
+<main>
+  <header>
+    <h1>
+      <svg aria-hidden="true" viewBox="0 0 32 32">
+        <path fill="#137568" d="M0 0h9v9H0zM0 11.5h9v9H0zM11.5 11.5h9v9h-9zM0 23h9v9H0zM11.5 23h9v9h-9zM23 23h9v9h-9z"/>
+        <path fill="#7ac9b9" d="M11.5 0h9v9h-9zM23 11.5h9v9h-9z"/>
+        <path fill="#bedfd7" d="M23 0h9v9h-9z"/>
+      </svg>
+      大模型推理图解
+    </h1>
+    <div class="search" role="search">
+      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
+        <circle cx="8.5" cy="8.5" r="6.25"/><path d="m13.3 13.3 4.6 4.6"/>
+      </svg>
+      <input type="search" aria-label="搜索图解" placeholder="搜索名称、缩写或关键词" autocomplete="off" spellcheck="false">
+      <kbd aria-hidden="true">/</kbd>
+      <button type="button" aria-label="清空搜索" hidden>
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16"><path d="M3 3 13 13M13 3 3 13" stroke="currentColor" stroke-width="1.6"/></svg>
+      </button>
+    </div>
+  </header>
+  <p class="sr" role="status" id="matches"></p>
+  <section aria-labelledby="parallel">
+    <div class="topline">
+      <h2 id="parallel"><span>01</span>并行方式</h2>
+      <div class="legend"><span class="first">GPU 0</span><span class="second">GPU 1</span></div>
+    </div>
+    <div class="grid">
+      <a class="topic parallel" href="parallelism/tp.html" data-keys="Tensor Parallelism 权重 矩阵 输出投影 双卡多头 预填充 Prefill">
+        <svg class="mini" viewBox="0 0 104 72" aria-hidden="true">
+          <g transform="translate(4 14)">
+            <g class="first">
+              <rect class="matrix" width="22" height="44" rx="2"/>
+              <path class="cells" d="M11 0h11v11H11zM0 11h11v11H0zM0 22h22v11H0zM11 33h11v11H11z"/>
+              <path class="lines" d="M11 0v44M0 11h22M0 22h22M0 33h22"/>
+            </g>
+            <g class="second" transform="translate(24 0)">
+              <rect class="matrix" width="22" height="44" rx="2"/>
+              <path class="cells" d="M0 0h11v11H0zM11 11h11v11H11zM0 22h22v11H0zM0 33h11v11H0z"/>
+              <path class="lines" d="M11 0v44M0 11h22M0 22h22M0 33h22"/>
+            </g>
+            <path d="M23 -5v54" stroke="#35615c" stroke-width="1.4" stroke-dasharray="3 3"/>
+          </g>
+          <path class="wire" d="M55 36h9V19h11"/><path class="wire" d="M64 36v17h11"/>
+          <g class="first"><use href="#block" transform="translate(79 7) scale(.68 1)"/></g>
+          <g class="second"><use href="#block" transform="translate(79 41) scale(.68 1)"/></g>
+        </svg>
+        <div><h3><b>TP</b>张量并行</h3><p>按头切分 · All-Reduce 求和</p></div>
+        <svg class="go" aria-hidden="true"><use href="#arrow"/></svg>
+      </a>
+      <a class="topic parallel" href="parallelism/dp.html" data-keys="Data Parallelism 批次 分发 完整权重 预填充 Prefill">
+        <svg class="mini" viewBox="0 0 104 72" aria-hidden="true">
+          <g class="first">
+            <rect class="matrix" x="4" y="9" width="29" height="20" rx="4"/>
+            <text x="18.5" y="23">A</text>
+            <use href="#block" x="68" y="7"/>
+          </g>
+          <g class="second">
+            <rect class="matrix" x="4" y="43" width="29" height="20" rx="4"/>
+            <text x="18.5" y="57">B</text>
+            <use href="#block" x="68" y="41"/>
+          </g>
+          <path class="wire" d="M38 19h25"/><path class="wire" d="M38 53h25"/>
+        </svg>
+        <div><h3><b>DP</b>数据并行</h3><p>按请求分发 · 两卡独立计算</p></div>
+        <svg class="go" aria-hidden="true"><use href="#arrow"/></svg>
+      </a>
+      <a class="topic parallel" href="parallelism/pp.html" data-keys="Pipeline Parallelism 微批次 层间通信 流水 预填充 Prefill">
+        <svg class="mini" viewBox="0 0 104 72" aria-hidden="true">
+          <g class="first">
+            <rect class="matrix" x="3" y="8" width="29" height="21" rx="3"/>
+            <rect class="matrix" x="37.5" y="8" width="29" height="21" rx="3"/>
+            <text x="17.5" y="23">A</text><text x="52" y="23">B</text>
+          </g>
+          <g class="second">
+            <rect class="matrix" x="37.5" y="43" width="29" height="21" rx="3"/>
+            <rect class="matrix" x="72" y="43" width="29" height="21" rx="3"/>
+            <text x="52" y="58">A</text><text x="86.5" y="58">B</text>
+          </g>
+          <path class="wire" d="M17.5 32v21.5h16"/><path class="wire" d="M56 32v4h30.5v4"/>
+        </svg>
+        <div><h3><b>PP</b>流水线并行</h3><p>按层切分 · 跨卡传递激活</p></div>
+        <svg class="go" aria-hidden="true"><use href="#arrow"/></svg>
+      </a>
+      <a class="topic parallel" href="parallelism/ep.html" data-keys="Expert Parallelism 混合专家 MoE All-to-All Top-k Top-1 Top-2 Dispatch Combine token 预填充 Prefill">
+        <svg class="mini" viewBox="0 0 104 72" aria-hidden="true">
+          <path class="route first" d="M15 14 73 10M15 36 73 10M15 58 73 26"/>
+          <path class="route second" d="M15 14 73 46M15 36 73 62M15 58 73 46"/>
+          <g stroke="#417c74" fill="#fff" stroke-width="1.5">
+            <circle cx="10" cy="14" r="5"/><circle cx="10" cy="36" r="5"/><circle cx="10" cy="58" r="5"/>
+          </g>
+          <g class="first">
+            <rect class="matrix" x="73" y="4" width="27" height="12" rx="2"/>
+            <rect class="matrix" x="73" y="20" width="27" height="12" rx="2"/>
+            <path class="cells" d="M82 4h9v12h-9zM82 20h9v12h-9z"/>
+          </g>
+          <g class="second">
+            <rect class="matrix" x="73" y="40" width="27" height="12" rx="2"/>
+            <rect class="matrix" x="73" y="56" width="27" height="12" rx="2"/>
+            <path class="cells" d="M82 40h9v12h-9zM82 56h9v12h-9z"/>
+          </g>
+        </svg>
+        <div><h3><b>EP</b>专家并行</h3><p>MoE 路由 · All-to-All</p></div>
+        <svg class="go" aria-hidden="true"><use href="#arrow"/></svg>
+      </a>
+      <a class="topic parallel" href="parallelism/cp.html" data-keys="Context Parallelism 上下文 序列 切分 预填充 Prefill 连续 首尾配对">
+        <svg class="mini" viewBox="0 0 104 72" aria-hidden="true">
+          <g class="first">
+            <path class="matrix" d="M4 6h24v10H4zM4 26h24v10H4zM4 46h24v10H4z"/>
+            <rect class="matrix" x="48" y="8" width="54" height="22" rx="3"/>
+            <path class="lines" d="M66 8v22M84 8v22"/>
+            <text x="57" y="23">1</text><text x="75" y="23">3</text><text x="93" y="23">5</text>
+          </g>
+          <g class="second">
+            <path class="matrix" d="M4 16h24v10H4zM4 36h24v10H4zM4 56h24v10H4z"/>
+            <rect class="matrix" x="48" y="42" width="54" height="22" rx="3"/>
+            <path class="lines" d="M66 42v22M84 42v22"/>
+            <text x="57" y="57">2</text><text x="75" y="57">4</text><text x="93" y="57">6</text>
+          </g>
+          <path class="wire" d="M32 19h13"/><path class="wire" d="M32 53h13"/>
+        </svg>
+        <div><h3><b>CP</b>上下文并行</h3><p>位置交错 · All-Gather KV</p></div>
+        <svg class="go" aria-hidden="true"><use href="#arrow"/></svg>
+      </a>
+      <a class="topic parallel" href="parallelism/dcp.html" data-keys="Decode Context Parallelism 解码 KV Cache 缓存 历史分片 Log-Sum-Exp MQA All-to-All">
+        <svg class="mini" viewBox="0 0 104 72" aria-hidden="true">
+          <g class="first"><use href="#block" x="3" y="7"/></g>
+          <g class="second"><use href="#block" x="3" y="41"/></g>
+          <path class="wire" d="M39 19h14v17h15"/>
+          <path class="route" d="M39 53h14V36" stroke="#54847b"/>
+          <circle cx="53" cy="36" r="2.5" fill="#54847b"/>
+          <rect x="72" y="25" width="30" height="22" rx="3" fill="#eaf3f0" stroke="#63948c"/>
+          <text x="87" y="40">LSE</text>
+        </svg>
+        <div><h3><b>DCP</b>解码上下文并行</h3><p>KV 分片 · 按 LSE 合并输出</p></div>
+        <svg class="go" aria-hidden="true"><use href="#arrow"/></svg>
+      </a>
+    </div>
+  </section>
+  <section aria-labelledby="attention">
+    <div class="topline"><h2 id="attention"><span>02</span>注意力机制</h2></div>
+    <div class="grid">
+      <article class="topic attention" data-keys="Multi-head Latent Attention DeepSeek 潜变量 共享 KV Cache 压缩缓存 矩阵吸收 Matrix Absorption RoPE">
+        <a class="primary" href="attention/mla-flow.html">
+          <h3><b>MLA</b>多头潜在注意力</h3>
+          <svg class="diagram" viewBox="0 0 324 120" aria-hidden="true">
+            <text x="63" y="24">共享 KV</text>
+            <g color="#9a827c" transform="translate(35 34)">
+              <use href="#kvrow"/><use href="#kvrow" y="11"/><use href="#kvrow" y="22"/>
+              <use href="#kvrow" y="33"/><use href="#kvrow" y="44"/>
+              <path d="M28 0v55" stroke="#96562f" stroke-dasharray="3 2" stroke-width="1.3"/>
+            </g>
+            <path class="wire" d="M98 61.5h34v-27h29"/>
+            <path class="wire" d="M132 61.5v27h29"/>
+            <circle cx="132" cy="61.5" r="2.4" fill="#54847b"/>
+            <g class="first"><use href="#block" transform="translate(170 18) scale(1.55 1.37)"/><text x="260" y="39">Head 1</text></g>
+            <g class="second"><use href="#block" transform="translate(170 72) scale(1.55 1.37)"/><text x="260" y="93">Head 2</text></g>
+          </svg>
+          <span class="entry"><b>单步流程</b>展开 KV 与吸收投影<svg class="go" aria-hidden="true"><use href="#arrow"/></svg></span>
+        </a>
+        <a class="entry secondary" href="attention/mla-details.html">
+          <span class="sr">MLA</span><b>分步详解</b>逐行核对与开销对比<svg class="go" aria-hidden="true"><use href="#arrow"/></svg>
+        </a>
+      </article>
+      <article class="topic attention" data-keys="DeepSeek Sparse Attention 索引器 索引打分 稀疏 KV Cache 缓存 Top-1 Top-2 Top-3">
+        <a class="primary" href="attention/dsa-flow.html">
+          <h3><b>DSA</b>DeepSeek 稀疏注意力</h3>
+          <svg class="diagram" viewBox="0 0 324 120" aria-hidden="true">
+            <text x="62" y="24">索引分数</text>
+            <text x="163" y="24">KV Cache</text>
+            <text x="264" y="24" fill="#137568">Top-2</text>
+            <g transform="translate(31 35)">
+              <path fill="#b9cfca" d="M0 1h16v7H0zM0 27h8v7H0zM0 53h40v7H0z"/>
+              <path fill="#e0904b" d="M0 14h64v7H0zM0 40h48v7H0z"/>
+            </g>
+            <path class="wire" d="M102 52.5h26"/><path class="wire" d="M86 78.5h42"/>
+            <g transform="translate(135 34)">
+              <rect width="56" height="63" fill="#eff4f3" stroke="#bfd2cd" rx="2"/>
+              <path d="M14 0v63M28 0v63M42 0v63" stroke="#d0dedb"/>
+              <g class="first"><use href="#kvrow" y="13"/><use href="#kvrow" y="39"/></g>
+            </g>
+            <path class="wire" d="M198 52.5H229"/><path class="wire" d="M198 78.5H229"/>
+            <g class="first"><use href="#kvrow" x="236" y="47"/><use href="#kvrow" x="236" y="73"/></g>
+          </svg>
+          <span class="entry"><b>单步流程</b>Top-k 选行与缓存读取<svg class="go" aria-hidden="true"><use href="#arrow"/></svg></span>
+        </a>
+        <a class="entry secondary" href="attention/dsa-details.html">
+          <span class="sr">DSA</span><b>分步详解</b>索引器权重与开销对比<svg class="go" aria-hidden="true"><use href="#arrow"/></svg>
+        </a>
+      </article>
+      <article class="topic attention" data-keys="Kimi Delta Attention Kimi Linear 线性注意力 递归 短卷积 窗口 门控 状态矩阵 S 跨步缓存 衰减 写回">
+        <a class="primary" href="attention/kda-flow.html">
+          <h3><b>KDA</b>Kimi 线性注意力</h3>
+          <svg class="diagram" viewBox="0 0 324 120" aria-hidden="true">
+            <g class="second">
+              <text x="57" y="24">保留项</text>
+              <use href="#state" transform="translate(33 35) scale(1 1.3)"/>
+            </g>
+            <g class="first">
+              <text x="162" y="24">本步的 S</text>
+              <use href="#state" transform="translate(135 32) scale(1.125 1.45)"/>
+            </g>
+            <g class="value">
+              <text x="267" y="24">修正量</text>
+              <use href="#state" transform="translate(291 35) scale(-1 1.3)"/>
+            </g>
+            <path class="wire" d="M88 62h40"/><path class="wire" d="M236 62h-40"/>
+          </svg>
+          <span class="entry"><b>单步流程</b>w = 4 · 状态更新与读取<svg class="go" aria-hidden="true"><use href="#arrow"/></svg></span>
+        </a>
+        <a class="entry secondary" href="attention/kda-details.html">
+          <span class="sr">KDA</span><b>分步详解</b>w = 2 · 缓存与开销对比<svg class="go" aria-hidden="true"><use href="#arrow"/></svg>
+        </a>
+      </article>
+    </div>
+  </section>
+  <div class="empty" hidden>
+    <p>没有找到匹配的图解</p>
+    <button type="button">显示全部图解</button>
+  </div>
+</main>
+<script>
+  const input = document.querySelector('input[type="search"]');
+  const clear = document.querySelector('.search button');
+  const empty = document.querySelector('.empty');
+  const normalize = s => s.normalize('NFKC').toLowerCase().replace(/[\s·_–—-]+/g, '');
+  const topics = Array.from(document.querySelectorAll('.topic'), el => ({
+    el,
+    code: normalize(el.querySelector('h3 b').textContent),
+    keys: [el.textContent, el.dataset.keys, el.closest('section').querySelector('h2').textContent].map(normalize)
+  }));
+  const codes = new Set(topics.map(t => t.code));
+  function filter() {
+    const terms = input.value.trim().split(/\s+/).map(normalize);
+    const searching = input.value.length > 0;
+    let count = 0;
+    for (const {el,code,keys} of topics) {
+      el.hidden = !terms.every(term => codes.has(term) ? code === term : keys.some(key => key.includes(term)));
+      if (!el.hidden) count++;
+    }
+    for (const section of document.querySelectorAll('section')) {
+      section.hidden = !section.querySelector('.topic:not([hidden])');
+    }
+    document.querySelector('kbd').hidden = searching;
+    clear.hidden = !searching;
+    empty.hidden = count > 0;
+    document.getElementById('matches').textContent = searching ? '找到 ' + count + ' 个主题' : '';
+  }
+  function reset() {
+    input.value = '';
+    filter();
+    input.focus();
+  }
+  input.addEventListener('input',filter);
+  clear.addEventListener('click',reset);
+  empty.querySelector('button').addEventListener('click',reset);
+  window.addEventListener('pageshow',filter);
+  document.addEventListener('keydown',e => {
+    if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === '/' && e.target !== input) {
+      e.preventDefault();
+      input.focus();
+      input.select();
+    } else if (e.key === 'Escape' && (e.target === input || input.value)) {
+      e.preventDefault();
+      if (input.value) reset();
+      else input.blur();
+    } else if (e.key === 'Enter' && e.target === input) {
+      const matches = topics.filter(t => !t.el.hidden);
+      if (matches.length === 1) {
+        const topic = matches[0].el;
+        (topic.matches('a') ? topic : topic.querySelector('.primary')).click();
+      }
+    }
+  });
+</script>
+</body>
+</html>

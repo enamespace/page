@@ -1,0 +1,785 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EP · MoE 的专家并行</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/site.css">
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #163732;
+    --muted: #4f6a66;
+    --accent: #117665;
+    --line: #d3e3df;
+    --wire: #578a81;
+    --first: #137568;
+    --second: #365f9a;
+    --wash: #f5f9f8;
+    --cell: clamp(18px, 1.55vw, 24px);
+    --unit: clamp(11.5px, 1vw, 14px);
+    --formula: clamp(13px, 1.12vw, 16px);
+    --detail: clamp(12px, .95vw, 14px);
+    --number-width: clamp(33px, 3.48vw, 60px);
+  }
+  * { box-sizing: border-box }
+  body {
+    margin: 0;
+    color: var(--ink);
+    background: var(--wash);
+    font: 500 13px/1.35 "Source Code Pro", "PingFang SC", "Microsoft YaHei", monospace;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { width: 100%; min-width: 920px; margin: auto; padding: 18px clamp(16px, 2vw, 40px) 14px }
+  h1, h2, h3, p, figure { margin: 0 }
+  sub, sup { font-size: .73em; line-height: 0 }
+  header, .meta, .section-title, h3, .mask-note {
+    display: flex;
+    align-items: center;
+  }
+  header { justify-content: space-between; margin-bottom: 8px }
+  h1 { display: flex; align-items: center; gap: 12px; font-size: clamp(21px, 1.8vw, 26px); letter-spacing: -.04em }
+  h1 em { color: var(--accent); font-size: .83em; font-style: normal; letter-spacing: .02em }
+  .meta { color: var(--muted); font-size: var(--detail) }
+  .meta span { line-height: 1.1 }
+  .meta span + span { border-left: 1px solid #b9cec7; margin-left: 10px; padding-left: 10px }
+  .section-title { flex: 1; gap: 10px; font-size: clamp(15px, 1.3vw, 18px); font-weight: 700 }
+  .section-title::after { content: ""; flex: 1; height: 1px; background: var(--line) }
+  .section-title span { font-size: .92em; color: var(--accent) }
+
+  /* One equation per figure. Head and token labels indicate the axis being partitioned. */
+  figure {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-self: center;
+    width: max-content;
+  }
+  figcaption {
+    display: block;
+    line-height: 1.35;
+    margin-bottom: 5px;
+    font-size: var(--formula);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  table {
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: var(--unit);
+    line-height: 1;
+    font-weight: 500;
+    color: #102e29;
+    border: 1px solid var(--edge);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+  td {
+    height: var(--cell);
+    min-width: var(--cw, calc(var(--cell) + 2px));
+    padding: 0;
+    background: var(--fill);
+    border: 0 solid var(--grid);
+    text-align: center;
+  }
+  td + td { border-left-width: 1px }
+  tr + tr td { border-top-width: 1px }
+  .Q { --edge: #6cb386; --grid: #84c198; --tone: #207549 }
+  .K { --edge: #ca7d9a; --grid: #db9db4; --tone: #a83664 }
+  .V { --edge: #d18b4d; --grid: #dfa268; --tone: #a24f17 }
+  .W { --edge: #c6a140; --grid: #d7b85e; --tone: #8d6303 }
+  .S { --edge: #bb9670; --grid: #c9ae92 }
+  .S, .A, .H, .O, .Y { --cw: var(--number-width) }
+  .A, .H, .O, .Y { --edge: #56a399; --grid: #80bcb3; --tone: #126f63 }
+  .H table[data-head="2"] { --edge: #779ec8; --grid: #96b8dc }
+  .O .second, .H .second { --grid: #96b8dc }
+  .projection .O td:nth-child(3) { border-left: 2px solid #658eae }
+  .projection .O table { border-right-color: #779ec8 }
+  .first { color: var(--first) }
+  .second { color: var(--second) }
+  .O td.second, .H td.second { color: #102e42 }
+  .X { --edge: #8ca6a0; --grid: #b2c7c1 }
+  .masked {
+    color: #455c57;
+    background: repeating-linear-gradient(135deg, #e0eae7 0 3px, #cfddd9 3px 4px);
+  }
+  .lhs, .projection .W figcaption { color: var(--tone, var(--ink)) }
+
+  /* A single scalable stroke forms both the radical and its overbar. */
+  .root {
+    display: inline-block;
+    position: relative;
+    line-height: 1;
+    padding: 0 .09em 0 .87em;
+    vertical-align: baseline;
+  }
+  .root svg {
+    position: absolute;
+    inset: -.1em 0 auto;
+    width: 100%;
+    height: 1.22em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.35;
+    stroke-linejoin: miter;
+  }
+  .root-sign { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+
+  .overview { font-size: clamp(13px, 1.07vw, 16px); color: #375b54; line-height: 1.7 }
+  .heading { display: flex; align-items: center; gap: 12px; margin: 16px 0 9px }
+  .section-title small { color: var(--muted); font-size: var(--detail); font-weight: 500 }
+  button {
+    font: 600 var(--detail)/1.3 "Source Code Pro", "PingFang SC", "Microsoft YaHei", monospace;
+    color: #41655f;
+    background: transparent;
+    padding: 4px 10px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button:hover { background: #edf5f3 }
+  button:focus-visible { outline: 2px solid #2360a8; outline-offset: 2px }
+  .weights {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    padding: 12px 0;
+    background: white;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  /* Bracket notation for block rows and block columns. */
+  .block {
+    display: inline-flex;
+    position: relative;
+    align-items: stretch;
+    vertical-align: middle;
+    margin: 0 .08em;
+    padding: .05em .23em;
+    font-weight: 600;
+    line-height: 1.15;
+    color: var(--tone, var(--ink));
+  }
+  .block::before, .block::after {
+    position: absolute;
+    content: "";
+    top: 0;
+    bottom: 0;
+    width: .26em;
+    border: 1.3px solid currentColor;
+  }
+  .block::before { left: 0; border-right: 0 }
+  .block::after { right: 0; border-left: 0 }
+  .block > span { padding: .1em .43em .18em; text-align: center }
+  .horizontal > span + span { border-left: 1px solid currentColor }
+  .vertical { flex-direction: column }
+  .vertical > span + span { border-top: 1px solid currentColor }
+
+  .weight { display: grid; justify-items: center; align-items: start }
+  .weight + .weight { border-left: 1px solid var(--line) }
+  .weight figcaption {
+    display: flex;
+    height: 3.2em;
+    align-items: center;
+    gap: .35em;
+    margin-bottom: 8px;
+    color: var(--tone);
+  }
+  .weights { --cw: clamp(23px, 1.95vw, 30px) }
+  .weight .split { width: min-content }
+  .weight table { width: 100% }
+  .split { position: relative }
+  .by-col td:nth-child(3) { border-left: 1.5px dashed var(--tone) }
+  .by-row tr:nth-child(3) td { border-top: 1.5px dashed var(--tone) }
+  .head-labels {
+    display: flex;
+    gap: 4px;
+    font-size: clamp(11px, .9vw, 13px); font-weight: 600;
+    line-height: 1.1;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .head-labels span { position: relative; flex: 1; display: grid; place-items: center }
+  .head-labels span::before { position: absolute; content: ""; border: 1px solid currentColor; opacity: .65 }
+  .by-col .head-labels { margin-top: 4px }
+  .by-col .head-labels span { padding-top: 6px }
+  .by-col .head-labels span::before { inset: 0 0 auto; height: 3px; border-top: 0 }
+  .weight .by-row .split { margin-right: 27px }
+  .by-row .head-labels { position: absolute; flex-direction: column; inset: 0 auto 0 calc(100% + 4px) }
+  .by-row .head-labels span { padding-left: 7px }
+  .by-row .head-labels span::before { inset: 0 auto 0 0; width: 3px; border-left: 0 }
+
+  .flow { position: relative }
+  .lanes, .dispatch { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: clamp(14px, 1.5vw, 30px) }
+  .gpu {
+    background: white;
+    border: 1px solid #bfd8d1;
+    border-radius: 8px;
+    position: relative;
+    min-width: 0;
+  }
+  h3 {
+    justify-content: center;
+    gap: 10px;
+    padding: 8px 0;
+    background: #e6f2ee;
+    border-bottom: 1px solid #cde2dc;
+    color: #155d51;
+    font-size: clamp(15px, 1.22vw, 18px);
+    border-radius: 7px 7px 0 0;
+    font-weight: 700;
+  }
+  h3 span {
+    color: #38675f;
+    padding-left: 10px;
+    border-left: 1px solid #9dc4ba;
+    font-size: .9em;
+    line-height: 1.05;
+    font-weight: 500;
+  }
+  .triple, .projection { display: grid; align-items: start }
+  .triple { grid-template-columns: repeat(3,1fr); margin: 28px 0 0; column-gap: 2% }
+  .input { margin: 13px auto 0 }
+  /* The two head columns live inside one request and one model replica. */
+  .attention {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 34px;
+  }
+  .head {
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: 28px;
+    position: relative;
+  }
+  .head + .head::before {
+    content: "";
+    position: absolute;
+    inset: 5px auto 0 0;
+    width: 1px;
+    background: var(--line);
+  }
+  .head-name {
+    margin: 0 0 -14px;
+    font-size: var(--formula);
+    font-weight: 700;
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .8em;
+  }
+  .head-name::before, .head-name::after {
+    content: "";
+    width: clamp(32px, 4.2vw, 74px);
+    height: 1px;
+    background: currentColor;
+    opacity: .35;
+  }
+  .slices {
+    width: 94%;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .head .H .lhs { color: var(--first) }
+  .head[data-head="2"] .H .lhs { color: var(--second) }
+  .operator {
+    font-size: calc(var(--formula) * 1.5);
+    line-height: 1;
+    color: #416c64;
+    text-align: center;
+    margin-top: calc(var(--formula) * 1.35 + 5px);
+  }
+  .projection {
+    margin: 35px 0 0;
+    grid-template-columns: 50% 14% 22% 14%;
+    align-items: center;
+  }
+  /* Keep the left half of Concat directly under Head 1 and W_O under Head 2. */
+  .projection .O { transform: translateX(calc(var(--number-width) + .5px)) }
+  .projection .Y {
+    grid-column: 1 / -1;
+    margin-top: 35px;
+    --cw: calc(var(--number-width) + 3px);
+    --cell: clamp(21px, 1.8vw, 28px);
+    --unit: clamp(13px, 1.09vw, 16px);
+  }
+  .projection .Y figcaption { font-size: calc(1.1 * var(--formula)) }
+  .result { grid-column: 1 / -1; margin: 6px 0 16px; text-align: center; font-weight: 600; font-size: var(--detail); color: var(--accent) }
+  .result::before { content: "↓"; display: block; color: var(--wire); font-size: 16px; line-height: 1; margin-bottom: 3px }
+  .A td:not(.masked):hover, .S td:hover { box-shadow: inset 0 0 0 1.5px #115d50 }
+  /* Follow a head through its local Q/K/V columns and the concatenated output. */
+  .gpu:has(.head[data-head="1"] :is(figure:hover,.head-name:hover,.head-name:focus-visible), .projection .W tr:nth-child(-n+2):hover, :is(.triple,.projection .O) td:nth-child(-n+2):hover) {
+    --trace-ink-one: var(--first);
+  }
+  .gpu:has(.head[data-head="2"] :is(figure:hover,.head-name:hover,.head-name:focus-visible), .projection .W tr:nth-child(n+3):hover, :is(.triple,.projection .O) td:nth-child(n+3):hover) {
+    --trace-ink-two: var(--second);
+  }
+  .attention table[data-head="1"] { outline: 1.5px solid var(--trace-ink-one, transparent); outline-offset: 1px }
+  .attention table[data-head="2"] { outline: 1.5px solid var(--trace-ink-two, transparent); outline-offset: 1px }
+  :is(.triple,.projection .O) tr:last-child td:nth-child(-n+2) { box-shadow: inset 0 -3px var(--trace-ink-one, transparent) }
+  :is(.triple,.projection .O) tr:last-child td:nth-child(n+3) { box-shadow: inset 0 -3px var(--trace-ink-two, transparent) }
+  .projection .W tr:nth-child(-n+2) td:first-child { box-shadow: inset 3px 0 var(--trace-ink-one, transparent) }
+  .projection .W tr:nth-child(n+3) td:first-child { box-shadow: inset 3px 0 var(--trace-ink-two, transparent) }
+  .head-name:focus-visible { outline: 1px solid currentColor; outline-offset: 2px }
+  .wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+  .wires path { fill: none; stroke: var(--wire); stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round }
+  .wires polygon, .wires circle { fill: var(--wire) }
+  .wires .first { --wire: #288f80 }
+  .wires .second { --wire: #517eb7 }
+  .mask-note { gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: var(--detail) }
+  .mask-note .masked { width: 13px; height: 13px; border: 1px solid #80bcb3; border-radius: 2px }
+  .mask-note b { color: var(--ink) }
+  .mask-note .precision { margin-left: auto }
+  .token { display: inline-block; text-align: center; min-width: 2.4em; line-height: 1.8; background: #e2eeea; border-radius: 3px; font-size: var(--detail); color: #315f57 }
+  .dispatch .route { display: flex; flex-direction: column; align-items: center; gap: 5px }
+  .route::after { content: ""; width: 8px; height: 16px; background: var(--wire); clip-path: polygon(42% 0,58% 0,58% 62%,100% 62%,50% 100%,0 62%,42% 62%) }
+  .request { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--formula) }
+  .request b { margin-right: 6px; color: var(--ink); font-weight: 600 }
+  .dispatch { margin: 8px 0 4px }
+  @media print {
+    @page { size: A4 portrait; margin: 6mm }
+    body { print-color-adjust: exact; -webkit-print-color-adjust: exact }
+    main { zoom: .70 }
+    .switch { visibility: hidden }
+  }
+  .switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: 1px solid #b9d2cb;
+    background: white;
+    border-radius: 6px;
+    padding: 5px 10px;
+  }
+
+
+  .options { display:flex; gap:2px; border:1px solid #bdd5cf; border-radius:7px; background:#fff; padding:3px }
+  .options button { padding:5px 12px }
+  .options button[aria-pressed=true] { background: #177464; color:white }
+  .overview { text-wrap: pretty }
+  .small { font-size:var(--detail); color:var(--muted); font-weight:500 }
+  .indexed { position:relative; width: max-content }
+  .row-ids, .col-ids {
+    position:absolute; display:flex; align-items:stretch; justify-content:space-around;
+    font-size:clamp(10.5px,.85vw,13px); color:var(--muted); line-height:1.1; font-weight:600;
+  }
+  .row-ids { right:calc(100% + 5px); top:1px; bottom:1px; flex-direction:column; text-align:right }
+  .col-ids { bottom:calc(100% + 4px); left:1px; right:1px }
+  .col-ids > span { flex:1; text-align:center }
+  .row-ids > span { display:flex; align-items:center; justify-content:flex-end; white-space:nowrap }
+  .indexed:has(.col-ids) { margin-top:calc(var(--detail) + 6px) }
+  .center { margin: 0 auto }
+  .row { display:flex; justify-content:center; align-items:center; gap:clamp(13px,1.6vw,30px) }
+  .tint0 { color:var(--first) }
+  .tint1 { color:var(--second) }
+  .sequence { display:flex; justify-content:center; align-items:center; gap:8px; padding:7px 0 12px; font-size:var(--detail) }
+  .sequence b { margin-right:8px }
+  .position { display:flex; flex-direction:column; text-align:center; font-weight:600; gap:3px; white-space:nowrap }
+  .position > span { min-width:3.7em; padding:4px 8px; border-radius:4px; background:#ddefe9; font-size:var(--formula) }
+  .position.tint1 > span {background:#e2edfc}
+  .position small {font-size:.9em}
+  .exchange { margin: 0 auto; padding: 11px 0 12px; display:grid; grid-template-columns:1fr 1fr; align-items:center; gap:6px 0; font-size:var(--detail); position:relative }
+  .exchange strong { grid-column:1/-1; justify-self:center; font-size:var(--formula); padding:0 .7em; color:#105d52 }
+  .exchange .peer { justify-self:center; text-align:center; font-size:var(--formula); font-weight:600; padding-block: 4px }
+  .exchange .peer::before,.exchange .peer::after { content:""; display:block; margin:0 auto; width:8px;height:16px;background:var(--wire);clip-path:polygon(42% 0,58% 0,58% 62%,100% 62%,50% 100%,0 62%,42% 62%) }
+  .exchange .peer::before { margin-bottom:6px }
+  .exchange .peer::after { margin-top:6px }
+  .exchange .transfers { position:absolute; left:29%;right:29%; top:calc(50% + .9em); transform:translateY(-50%); display:grid; gap:7px; font-weight:600 }
+  .transfer {display:flex;align-items:center;gap:10px;white-space:nowrap}
+  .transfer i {height:1.4px; background:currentColor; flex:1; position:relative; opacity:.87}
+  .transfer .right::after,.transfer .left::before { position:absolute;top:50%;transform:translateY(-50%); content:"";border:4px solid transparent }
+  .transfer .right::after { right:-1px;border-right:0;border-left:7px solid currentColor }
+  .transfer .left::before { left:-1px;border-left:0;border-right:7px solid currentColor }
+  .down {display:block;margin:6px auto;width:8px;height:20px;background:var(--wire);clip-path:polygon(42% 0,58% 0,58% 68%,100% 68%,50% 100%,0 68%,42% 68%) }
+  .wide { --cw:var(--number-width) }
+  .plain { --cw:calc(var(--cell) + 2px) }
+  .inactive { background:#f3f7f6;color:#809792 }
+  .op { font-size: calc(var(--formula)*1.35); color:#46776e; margin-top:calc(var(--formula)*1.35 + 4px) }
+  .caption {font-size:var(--detail); color:var(--muted); text-align:center; padding:8px 0}
+  .gpu { min-width:0 }
+  .gpu-body { padding: 15px 0 }
+  .result-line { color:var(--accent); font-weight:600; font-size:var(--formula); text-align:center; margin-top:8px }
+  .ending { padding:12px 0 4px; text-align:center; font-size:var(--detail); color:var(--muted); border-top:1px solid var(--line);margin-top:16px }
+  .masked { color:#344e4a }
+  @media print {
+    @page {size:A3 portrait;margin:7mm}
+    main { zoom:.81; padding:10px 16px }
+    .options button[aria-pressed=false] {display:none}
+    .options {border:0; padding:0}
+    .gpu, .exchange { break-inside:avoid }
+  }
+
+
+  main {min-width: 1024px}
+  .expert-bank {display:grid; grid-template-columns: 1fr 2.22fr 2.22fr; gap:clamp(10px,1vw,18px)}
+  .expert-bank .gpu {--cw:clamp(19px,1.5vw,24px)}
+  .expert-bank .gpu h3 {font-size:var(--formula)}
+  .expert-bank .bank-body {display:flex; justify-content:center; padding:11px 0 13px}
+  .bank-body .duo {display:flex;justify-content:center;align-items:center;gap:14px}
+  .bank-body .duo + .duo {border-left:1px solid var(--line)}
+  .duo { flex:1 }
+  .duo figcaption,.bank-body figcaption {color:var(--tone)}
+  .routing .input {margin:15px auto 0}
+  .routing .Zblock {margin:28px auto 0; --cw:clamp(34px,3.3vw,54px)}
+  .routing .gate {margin:28px auto 0; --cw:clamp(39px,3.5vw,59px)}
+  .routing .gate td:not(.inactive) {font-weight:600}
+  .routing .gate td:not(.inactive):hover,.expert-column:hover table {outline:1px solid var(--first);outline-offset:1px}
+  .routing .gpu {padding-bottom:15px}
+  .expert-pair {display:grid;grid-template-rows:auto auto auto auto;row-gap:29px;grid-template-columns:1fr 1fr; margin-block:13px}
+  .expert-column {display:grid;grid-row:1 / -1;grid-template-rows:subgrid;justify-items:center; align-content:start;align-items:start;gap:29px}
+  .expert-column + .expert-column {border-left:1px solid var(--line)}
+  .expert-column .head-name {margin-bottom:-15px}
+  .expert-column .head-name::before,.expert-column .head-name::after {width:2em}
+  .expert-column .F {--cw:clamp(23px,2vw,32px)}
+  .expert-column .row-ids {right:calc(100% + 9px)}
+  .expert-column .indexed {margin-left:10px}
+  .expert-column figcaption {margin-left:10px}
+  .outputs .gpu {padding-bottom:15px}
+  .contributions {margin:18px auto 0;display:flex; align-items:center;justify-content:center;gap:clamp(17px,2vw,32px)}
+  .contributions .row-ids {right:calc(100% + 6px)}
+  .contributions figure {margin-left:clamp(24px,2.3vw,37px); --cw:clamp(34px,3.05vw,55px)}
+  .outputs .final {margin:32px auto 0; --cw:clamp(38px,3.5vw,60px)}
+  .outputs .final .row-ids {right:calc(100% + 8px)}
+  .outputs .single .contributions figure {margin-left:0}
+  .outputs .caption {padding:12px 0 0}
+  .routing .gate td {--unit:var(--detail)}
+  .expert-bank .H { --cw:clamp(19px,1.5vw,24px) }
+  .expert-column .H { --cw:calc(var(--cell) + 2px) }
+  .expert-bank .W {--cw:clamp(22px,1.7vw,28px)}
+  tr.follow td { box-shadow:inset 0 -2px #156e62; color:#072923 }
+  .row-ids .follow {color:#0d6254; font-weight:700; background:#d8f1eb;outline:2px solid #d8f1eb;border-radius:1px}
+  .row-ids [data-token]:focus-visible {outline:2px solid #2c70ad}
+  .row-ids [data-token] {cursor:default}
+  @media print { main {zoom:.74} }
+  .glossary p+p {margin-top:5px}
+  .glossary b {font-weight:600;color:var(--ink)}
+  .glossary {font-size:clamp(13px,1.02vw,15px);line-height:1.65}
+
+</style>
+</head>
+<body>
+<main class="ep">
+  <header>
+    <a class="site-index" href="../index.html" aria-label="返回图解目录">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
+        <path d="M1 1h6v6H1zM1 9h6v6H1zM9 9h6v6H9z"/><path d="M9 1h6v6H9z" opacity=".5"/>
+      </svg>图解目录
+    </a>
+    <h1>MoE 的专家并行<em>EP</em></h1>
+    <div class="meta"><span>Prefill</span><span>6 tokens</span><span>d = 4</span><span>4 experts</span><span>2 GPUs</span></div>
+  </header>
+  <div class="overview glossary">
+    <p><b>EP · Expert Parallelism</b> 按专家切分混合专家层（MoE）。路由器 W<sub>R</sub> 为每个 token 选 Top‑k 个专家，分发输入（Dispatch），再回收并加权合并输出（Combine）。</p>
+    <p>每个 token 占 X 的一行。专家 e 收到的 n<sub>e</sub> 行组成 B<sub>e</sub>。<b>X、B<sub>e</sub> 的列数和 U<sub>e</sub> 的行数都等于模型隐藏维度 d。</b></p>
+    <p><b>U<sub>e</sub> · up_proj</b> 是输入投影（d × d<sub>ff</sub>），<b>D<sub>e</sub> · down_proj</b> 是输出投影（d<sub>ff</sub> × d）。两者相接的维度 d<sub>ff</sub> 是专家的中间维度。</p>
+    <p>以专家 1 为例，R₁ = ReLU(B₁U₁)，F₁ = R₁D₁。为便于展示，U₁ 用 4×2，D₁ 用 2×4，先降维再还原，<b>n₁×4 → n₁×2 → n₁×4</b>。</p>
+  </div>
+  <section aria-labelledby="weight-title">
+    <div class="heading"><h2 class="section-title" id="weight-title"><span>01</span>专家权重<small>路由器两卡各一份 · 每卡持有两个专家</small></h2></div>
+    <div class="expert-bank"></div>
+  </section>
+  <section class="flow" aria-labelledby="flow-title">
+    <div class="heading">
+      <h2 class="section-title" id="flow-title"><span>02</span>路由与计算<small>只对入选分数做 softmax · 悬停任一行追踪 token</small></h2>
+      <div class="options" role="group" aria-label="路由与计算"><button type="button" data-mode="1">Top-1</button><button type="button" data-mode="2">Top-2</button></div>
+    </div>
+    <div class="lanes routing"></div>
+    <div class="dispatch-zone"></div>
+    <div class="lanes workers"></div>
+    <div class="combine-zone"></div>
+    <div class="lanes outputs"></div>
+  </section>
+  <footer class="ending">本例用无门控的两层前馈网络 · pᵢ 为第 i 个入选专家的路由概率 · 横向箭头只列跨卡传输</footer>
+
+  <noscript>请启用 JavaScript 查看矩阵。</noscript>
+</main>
+<script>
+(function(){
+'use strict';
+const dh = 2;
+const transpose = a => a[0].map((_, j) => a.map(row => row[j]));
+const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+function multiply(a, b) {
+  const cols = transpose(b);
+  return a.map(row => cols.map(col => dot(row, col)));
+}
+function causalSoftmax(row, j) {
+  const max = Math.max(...row.slice(0, j + 1));
+  const exp = row.map((s, k) => k <= j ? Math.exp(s - max) : 0);
+  const total = exp.reduce((a, b) => a + b);
+  return exp.map(x => x / total);
+}
+const palette = {
+  Q: ['#d0f0d6', '#bceac9', '#91dbac', '#65c88c'],
+  K: ['#f9dbe7', '#f6c9da', '#eea8c2', '#e789ae'],
+  V: ['#ffe3c6', '#ffdbb3', '#ffc185', '#f9ac68', '#f59c51'],
+  W: ['#fff0ac', '#ffe895', '#f9d560'],
+  X: ['#dce9e5', '#c4d9d4'],
+  S: ['#f5e7d6', '#f1dfc9', '#ebd0b1', '#e7c49e', '#deb38a', '#dcae7f', '#d9aa79'],
+  A: ['#cfefeb', '#c3e8e1', '#98dbcd', '#75cbbb'],
+  O: ['#cfefeb', '#b3e8de', '#86d6c9'],
+  O2: ['#e3efff', '#c5defb', '#a6caf4'],
+  Y: ['#cfefeb', '#b9eae2', '#96dfd3', '#77d3c5', '#5ec6b7']
+};
+function fmt(x,type) {
+  if (x > 0 && x < .005) return '&lt;.01';
+  if (type==='A' && x > .995 && x < 1) return '&gt;.99';
+  return String(+x.toFixed(2));
+}
+const $ = s => document.querySelector(s);
+const sym = (name,i) => `${name}<sub>${i}</sub>`;
+const weight = n => sym('W',n);
+const lhs = text => `<span class="lhs">${text}</span>`;
+const eq = (a,b) => `${lhs(a)} = ${b}`;
+const op = x => `<span class="operator" aria-hidden="true">${x}</span>`;
+function matrix(data, type, label, opt={}) {
+  const rows = data.map((row,r)=>'<tr>'+row.map((x,c)=>{
+    if (opt.causal && c+1>opt.causal[r])
+      return '<td class="masked" title="未来位置，权重为 0">0</td>';
+    if (x===null) return '<td class="inactive" title="未选中">·</td>';
+    const second = (type==='H' && opt.head===2) || (type==='O' && c>=dh);
+    const colors = second ? palette.O2 : type==='H' ? palette.O : palette[type];
+    const n = type==='A' ? Math.round(x*3) : Math.floor(x);
+    const fill = colors[Math.min(Math.max(0,n),colors.length-1)];
+    const title = !Number.isInteger(x) ? ` title="${+x.toFixed(7)}"` : '';
+    return `<td${second?' class="second"':''}${title} style="--fill:${fill}">${fmt(x,type)}</td>`;
+  }).join('')+'</tr>').join('');
+  const head = opt.head ? ` data-head="${opt.head}"` : '';
+  return `<table${head} aria-label="${label}，${data.length} 行 ${data[0].length} 列"><tbody>${rows}</tbody></table>`;
+}
+function figure(name, type, data, formula, opt={}) {
+  let grid = matrix(data,type,name,opt);
+  if (opt.ids || opt.cols) {
+    const ids = opt.ids ? '<span class="row-ids">'+opt.ids.map(id=>'<span>'+id+'</span>').join('')+'</span>' : '';
+    const cols = opt.cols ? '<span class="col-ids">'+opt.cols.map(id=>'<span>'+id+'</span>').join('')+'</span>' : '';
+    grid = '<div class="indexed">'+ids+cols+grid+'</div>';
+  }
+  return `<figure class="${type} ${opt.cls||''}" data-node="${name}"><figcaption>${formula}</figcaption>${grid}</figure>`;
+}
+const wires = '<svg class="wires" aria-hidden="true"></svg>';
+function pen(scope) {
+  const svg=scope.querySelector(':scope > .wires');
+  const origin=svg.getBoundingClientRect(), parts=[];
+  svg.setAttribute('viewBox', '0 0 '+origin.width+' '+origin.height);
+  function box(selector) {
+    const el=scope.querySelector(selector);
+    const {left,top,width,height}=el.getBoundingClientRect();
+    const l=left-origin.left,t=top-origin.top;
+    return {l,t,r:l+width,b:t+height,x:l+width/2,y:t+height/2};
+  }
+  function line(...pts) {
+    parts.push(`<path d="M${pts.map(p=>p.join(' ')).join(' L')}"/>`);
+  }
+  function arrow(x1,y1,x2,y2) {
+    const length=Math.hypot(x2-x1,y2-y1);
+    const dx=(x2-x1)/length, dy=(y2-y1)/length;
+    const x=x2-5.5*dx,y=y2-5.5*dy;
+    line([x1,y1],[x+dx,y+dy]);
+    parts.push(`<polygon points="${x2},${y2} ${x+3*dy},${y-3*dx} ${x-3*dy},${y+3*dx}"/>`);
+  }
+  function down(x,y,y2){arrow(x,y,x,y2)}
+  function dot(x,y){parts.push(`<circle cx="${x}" cy="${y}" r="2"/>`)}
+  function group(name,draw) {
+    parts.push(`<g class="${name}">`);
+    draw();
+    parts.push('</g>');
+  }
+  const flush=()=>{svg.innerHTML=parts.join('')};
+  return {box,line,arrow,down,dot,group,flush,width:origin.width};
+}
+
+const symT=i=>sym('t',i);
+const sequence=(n,fn)=>Array.from({length:n},(_,i)=>fn(i));
+const oneHot=ids=>ids.map(c=>sequence(4,k=>Number(c===k)));
+const idsOf=x=>x.map((_,i)=>i+1);
+const columns=(x,h)=>x.map(r=>r.slice(h*2,h*2+2));
+const softmax=row=>causalSoftmax(row,row.length-1);
+const num=x=>String(+x.toFixed(2));
+const gpuTitle=(g,text,extra='')=>`<h3>GPU ${g}<span>${text}</span>${extra?`<span>${extra}</span>`:''}</h3>`;
+const downIcon='<i class="down" aria-hidden="true"></i>';
+const productSign=x=>`<span class="op" aria-hidden="true">${x}</span>`;
+const orderText=ids=>ids.map(symT).join(' · ');
+function exchange(title,toRight,toLeft,labels=['GPU 0','GPU 1']) {
+  const line=(s,g)=>`<div class="transfer tint${g}" aria-label="GPU ${g} 发往 GPU ${1-g}"><i class="${g?'left':''}"></i><span>${s}</span><i class="${g?'':'right'}"></i></div>`;
+  return `<div class="exchange"><strong>${title}</strong>
+    <div class="peer tint0">${labels[0]}</div><div class="peer tint1">${labels[1]}</div>
+    <div class="transfers">${line(toRight,0)}${line(toLeft,1)}</div>
+  </div>`;
+}
+function linkDown(p,src,dst) {
+  const a=p.box(src),b=p.box(dst);
+  p.down(a.x,a.b+4,b.t-4);
+}
+function bridge(p,inputs,target) {
+  const boxes=inputs.map(p.box),dst=p.box(target);
+  const y=Math.max(...boxes.map(b=>b.b))+12;
+  p.line([boxes[0].x,y],[boxes.at(-1).x,y]);
+  for (const b of boxes) p.line([b.x,b.b+4],[b.x,y]);
+  p.dot(dst.x,y); p.down(dst.x,y,dst.t-4);
+}
+function drawIn(selector,fn) {
+  document.querySelectorAll(selector).forEach((scope,g)=>{
+    const p=pen(scope); fn(p,g); p.flush();
+  });
+}
+
+
+const state={mode:'2'};
+const router=[[4,0,3,1],[0,3,1,5],[1,0,4,3],[2,4,0,1]];
+const experts=[
+  {U:[[1,2],[0,1],[-1,1],[2,0]],D:[[1,0,1,0],[0,1,0,1]]},
+  {U:[[0,1],[1,1],[0,-1],[2,1]],D:[[0,1,1,0],[1,0,1,1]]},
+  {U:[[2,-1],[0,2],[1,1],[1,0]],D:[[1,1,0,1],[0,1,2,0]]},
+  {U:[[1,0],[1,2],[2,-1],[0,1]],D:[[0,1,0,1],[2,0,1,0]]}
+];
+const batches=[oneHot([0,1,2]),[[0,0,0,1],[1,0,0,1],[0,1,1,0]]];
+const expert=e=>sym('E',e+1);
+const token=(g,r)=>sym(g?'b':'a',r+1);
+const expertTone=['Q','K','V','H'];
+const pair=(g,fn)=>[g*2,g*2+1].map(fn).join('');
+const owner=e=>Math.floor(e/2);
+const projectOne=(row,w)=>multiply([row],w)[0];
+function route(k){
+  const queues=experts.map(()=>[]);
+  const cards=batches.map((x,g)=>{
+    const scores=multiply(x,router);
+    const tokens=scores.map((row,r)=>{
+      const picked=[0,1,2,3].sort((i,j)=>row[j]-row[i]).slice(0,k);
+      const weights=softmax(picked.map(e=>row[e]));
+      const id=token(g,r);
+      const branches=picked.map((e,i)=>{
+        const entry={e,id,g,x:x[r],p:weights[i]};
+        queues[e].push(entry);
+        return entry;
+      });
+      return {id,branches};
+    });
+    return {x,scores,tokens,gate:tokens.map(t=>experts.map((_,e)=>t.branches.find(b=>b.e===e)?.p??null))};
+  });
+  // Dispatch by expert, run local MLPs, then return every output to its source token.
+  queues.forEach((jobs,e)=>jobs.forEach(b=>{
+    b.hidden=projectOne(b.x,experts[e].U).map(v=>Math.max(0,v));
+    b.out=projectOne(b.hidden,experts[e].D);
+  }));
+  for (const card of cards) {
+    card.Y=card.tokens.map(t=>sequence(4,j=>t.branches.reduce((v,b)=>v+b.p*b.out[j],0)));
+  }
+  return {cards,queues};
+}
+function bank(){
+  const rows=[0,1].map(g=>`<article class="gpu">${gpuTitle(g,expert(2*g)+' · '+expert(2*g+1))}
+    <div class="bank-body">${pair(g,e=>`<div class="duo">${['U','D'].map(key=>figure(key+e,expertTone[e],experts[e][key],sym(key,e+1))).join('')}</div>`)}</div></article>`);
+  $('.expert-bank').innerHTML=`<article class="gpu"><h3>共享路由器</h3><div class="bank-body">${figure('WR','W',router,weight('R'))}</div></article>`+rows.join('');
+}
+function routing(card,g,k){
+  const ids=card.tokens.map(t=>t.id),cols=experts.map((_,e)=>expert(e));
+  const input=figure('X','X',card.x,sym('X',g),{ids,cls:'input'});
+  const logits=figure('Z','S',card.scores,eq('Z',sym('X',g)+weight('R')),{ids,cols,cls:'Zblock'});
+  const gate=figure('G','A',card.gate,eq('G',`softmax(Top-${k}(Z))`),{ids,cols,cls:'gate'});
+  return `<article class="gpu">${gpuTitle(g,'本地 token',ids.join(' · '))}${input}${logits}${gate}${wires}</article>`;
+}
+function workers(queues,g){
+  const cards=pair(g,e=>{
+    const jobs=queues[e],ids=jobs.map(b=>`<span class="tint${b.g}">${b.id}</span>`);
+    const item=(n,type,key,formula)=>figure(n,type,jobs.map(b=>b[key]),formula,{ids,cls:n});
+    return `<div class="expert-column" data-expert="${e+1}"><h4 class="head-name tint${g}"><span>${expert(e)} · ${jobs.length} token${jobs.length===1?'':'s'}</span></h4>
+      ${item('B','X','x',sym('B',e+1))}
+      ${item('R',expertTone[e],'hidden',eq(sym('R',e+1),'ReLU('+sym('B',e+1)+sym('U',e+1)+')'))}
+      ${item('F','Y','out',eq(sym('F',e+1),sym('R',e+1)+sym('D',e+1)))}
+    </div>`;
+  });
+  return `<article class="gpu">${gpuTitle(g,'本地专家计算')}<div class="expert-pair">${cards}</div>${wires}</article>`;
+}
+function transfers(cards,back){
+  return [0,1].map(g=>{
+    const source=back?1-g:g;
+    return cards[source].tokens.flatMap(t=>{
+      const moved=t.branches.filter(b=>owner(b.e)!==source).map(b=>expert(b.e));
+      if(!moved.length)return [];
+      return [back?moved.join(',')+' → '+t.id:t.id+' → '+moved.join(',')];
+    }).join('　·　')||'无跨卡数据';
+  });
+}
+function combine(card,g,k){
+  const parts=sequence(k,i=>{
+    const ids=card.tokens.map(t=>t.id+'·'+expert(t.branches[i].e));
+    const rows=card.tokens.map(t=>{const b=t.branches[i];return b.out.map(v=>b.p*v)});
+    const formula=eq(sym('C',i+1),sym('p',i+1)+sym('F','e'+(i+1)));
+    return figure('C'+(i+1),'H',rows,formula,{ids,head:i+1,cls:'weighted'});
+  });
+  const result=figure('Y','Y',card.Y,eq(sym('Y',g),sequence(k,i=>sym('C',i+1)).join(' + ')),{ids:card.tokens.map(t=>t.id),cls:'final'});
+  return `<article class="gpu ${k===1?'single':''}">${gpuTitle(g,'按路由权重合并')}
+    <div class="contributions">${parts.join(productSign('+'))}</div>
+    ${result}<div class="caption">${card.tokens.map(t=>t.id).join(' · ')}　按输入顺序返回</div>${wires}</article>`;
+}
+function traceRows(){
+  const targets=[];
+  for(const group of document.querySelectorAll('.indexed')){
+    const rows=group.querySelectorAll('tr');
+    group.querySelectorAll('.row-ids > span').forEach((tag,r)=>{
+      const key=tag.textContent.split('·')[0];
+      if(!/^[ab][1-3]$/.test(key))return;
+      if(group.closest('.routing .input'))tag.tabIndex=0;
+      for(const el of [tag,rows[r]]){
+        el.dataset.token=key;
+        targets.push(el);
+      }
+    });
+  }
+  function mark(key){
+    for(const el of targets)el.classList.toggle('follow',el.dataset.token===key);
+  }
+  for(const el of targets){
+    el.onmouseenter=el.onfocus=()=>mark(el.dataset.token);
+    el.onmouseleave=el.onblur=()=>mark(null);
+  }
+}
+function display(){
+  const k=Number(state.mode),{cards,queues}=route(k);
+  bank();
+  $('.routing').innerHTML=cards.map((c,g)=>routing(c,g,k)).join('');
+  $('.dispatch-zone').innerHTML=exchange('All-to-All · Dispatch 输入分发',...transfers(cards,false));
+  $('.workers').innerHTML=[0,1].map(g=>workers(queues,g)).join('');
+  $('.combine-zone').innerHTML=exchange('All-to-All · Combine 结果回传',...transfers(cards,true));
+  $('.outputs').innerHTML=cards.map((c,g)=>combine(c,g,k)).join('');
+  traceRows();
+}
+function connect(){
+  drawIn('.routing .gpu',p=>{linkDown(p,'.input','.Zblock');linkDown(p,'.Zblock','.gate')});
+  drawIn('.workers .gpu',p=>{
+    for(const col of [1,2]){
+      const prefix='.expert-column:nth-child('+col+') ';
+      linkDown(p,prefix+'.B table',prefix+'.R');
+      linkDown(p,prefix+'.R table',prefix+'.F');
+    }
+  });
+  drawIn('.outputs .gpu',p=>{
+    if(state.mode==='1')linkDown(p,'.weighted','.final');
+    else bridge(p,['.weighted:first-child','.weighted:last-child'],'.final');
+  });
+}
+
+
+function render(){
+  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===state.mode)));
+  display();
+  connect();
+}
+document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>{
+  state.mode=b.dataset.mode; render();
+}));
+render();
+new ResizeObserver(connect).observe($('main'));
+document.fonts.ready.then(connect);
+window.addEventListener('beforeprint',connect);
+window.addEventListener('afterprint',connect);
+
+
+})();
+</script>
+</body>
+</html>
